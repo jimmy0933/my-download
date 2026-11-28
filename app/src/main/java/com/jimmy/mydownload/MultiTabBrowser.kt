@@ -2210,7 +2210,7 @@ private val X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT = """
       // If X's own double-tap handler ALSO moved the playhead, undo only the
       // overshoot in the seek direction (never touch a stall or a newer tap).
       const dir=side==='left'?-1:1;
-      for(const delay of [300,750,1500,2500,4000]){
+      for(const delay of [300,750]){
         setTimeout(()=>{
           if(lastSeek!==record||video.seeking||!video.isConnected)return;
           const expected=next+(video.paused?0:(performance.now()-record.at)/1000);
@@ -2229,11 +2229,12 @@ private val X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT = """
   const guardNativeSeek=(video,from,at)=>{
     if(!Number.isFinite(from))return;
     const paused=video.paused;
-    for(const delay of [300,800,1600,2600,4000]){
+    for(const delay of [300,800]){
       setTimeout(()=>{
         if(!video.isConnected||video.seeking||activeVideo()!==video)return;
-        // We seeked on purpose after this tap: the overshoot guard owns it.
-        if(lastSeek&&lastSeek.video===video&&lastSeek.at>=at-5)return;
+        // We seeked on purpose shortly before or after this tap: the playhead may still be
+        // settling (currentTime can be stale), so never "undo" anything around our own seeks.
+        if(lastSeek&&lastSeek.video===video&&lastSeek.at>=at-8000)return;
         const expected=from+(paused||video.paused?0:(performance.now()-at)/1000);
         if(Math.abs(video.currentTime-expected)>3){
           try{video.currentTime=Math.max(0,Math.min(expected,
