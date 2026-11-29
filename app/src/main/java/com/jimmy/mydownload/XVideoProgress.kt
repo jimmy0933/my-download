@@ -67,9 +67,9 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
     // tagged. CSS persists across React video changes, preventing a one-frame
     // reappearance while the next seekbar mounts.
     style.textContent=`
-      html[data-mydownload-hide-x-timeline="1"]
+      html[data-mydownload-timeline-pref="1"]
       [data-mydownload-x-native-track="1"],
-      html[data-mydownload-hide-x-timeline="1"]
+      html[data-mydownload-timeline-pref="1"]
       :is([data-testid="vss-scroll-view"],[data-testid="immersive-viewer"],
           [data-testid="videoPlayer"],#layers [role="dialog"]:has(video))
       :is(
