@@ -228,6 +228,8 @@ private class TabViewState(record: BrowserTabRecord) {
     /** Set on a tab opened from an X list: closing it returns to that live list tab. */
     var parentTabId: String? = null
     var autoEnterStarted: Boolean = false
+    /** The clip this viewer tab was showing before it went to an author's profile. */
+    var clipBeforeProfile: String? = null
     val mediaSources = mutableStateListOf<String>()
     fun record() = BrowserTabRecord(id, url, title)
 }
@@ -2775,6 +2777,15 @@ fun MultiTabBrowser(
                     }
                 }
                 if (!gallerySwipe) tab.scrollY = 0
+                // X replaces the clip's history entry when going to a profile, so Back would
+                // land on a DIFFERENT, earlier clip. Remember the clip to reload it instead.
+                if (tab.parentTabId != null && url != null) {
+                    if (XMediaNavigation.isMediaViewer(oldPage) &&
+                        !XMediaNavigation.isMediaViewer(url) &&
+                        BrowserVideoDiscovery.isXPage(url)) tab.clipBeforeProfile = oldPage
+                    else if (XMediaNavigation.isMediaViewer(url) &&
+                        url != tab.clipBeforeProfile) tab.clipBeforeProfile = null
+                }
                 tab.url = url
                 // Viewer swipes should never trigger our saved-page scroll restoration.
                 if (gallerySwipe) tab.restoreTarget = null
@@ -3073,10 +3084,19 @@ fun MultiTabBrowser(
         run {
             val tab = tabs.firstOrNull { it.id == activeId } ?: return@run
             val web = webViews[tab.id] ?: return@run
-            if (tab.parentTabId != null && web.canGoBack() &&
-                !XMediaNavigation.isMediaViewer(tab.url)) {
-                web.goBack()
-                return
+            if (tab.parentTabId != null && !XMediaNavigation.isMediaViewer(tab.url)) {
+                val clip = tab.clipBeforeProfile
+                if (clip != null) {
+                    AppLog.log("返回", "從作者頁回到影片 " + clip.takeLast(40))
+                    tab.clipBeforeProfile = null
+                    tab.autoEnterStarted = false
+                    web.loadUrl(clip)
+                    return
+                }
+                if (web.canGoBack()) {
+                    web.goBack()
+                    return
+                }
             }
         }
         if (closeViewerTab()) return
