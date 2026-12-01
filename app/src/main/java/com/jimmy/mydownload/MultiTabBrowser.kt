@@ -1852,6 +1852,17 @@ private val X_MEDIAVIEWER_INFO_SCRIPT = """
         if(lower&&leftZone)seen.push(c.tagName+(sq?'□':'')+(img?'●':''));
         if(sq&&img){hit=true;break;}
       }
+      // X turns the avatar link pointer-events:none while its controls are hidden (and
+      // after a rotation), so hit-testing misses it. Fall back to the link's own box.
+      if(!hit){
+        for(const a of document.querySelectorAll('a[href]')){
+          const h=(a.getAttribute('href')||'').split('?')[0].toLowerCase().replace(/\/$/,'');
+          if(h!=='/'+m[1].toLowerCase())continue;
+          const r=a.getBoundingClientRect();
+          if(r.width<24||r.width>110||r.height<24||r.height>110||Math.abs(r.width-r.height)>10)continue;
+          if(x>=r.left-8&&x<=r.right+8&&y>=r.top-8&&y<=r.bottom+8){hit=true;seen.push('A□盒');break;}
+        }
+      }
       if(lower&&leftZone){
         try{console.log('[MDVIT] 頭像探測 '+(land?'橫 ':'直 ')+(hit?'命中':'沒中')+' '+seen.join('>'));}catch(_){}
       }
@@ -2245,8 +2256,19 @@ private val X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT = """
       },delay);
     }
   };
+  const avatarAt=(x,y)=>{
+    for(const a of document.querySelectorAll('a[href]')){
+      const h=(a.getAttribute('href')||'').split('?')[0];
+      if(!/^\/[A-Za-z0-9_]{1,15}\/?$/.test(h))continue;
+      const r=a.getBoundingClientRect();
+      if(r.width<24||r.width>110||r.height<24||r.height>110||Math.abs(r.width-r.height)>10)continue;
+      if(x>=r.left-8&&x<=r.right+8&&y>=r.top-8&&y<=r.bottom+8)return true;
+    }
+    return false;
+  };
   const candidate=(x,y,now)=>{
     if(!viewer())return null;
+    if(avatarAt(x,y))return null; // the avatar opens the author's profile, not a seek
     const side=sideAt(x),video=side?activeVideo():null;
     return video?{x,y,time:now,side,video}:null;
   };
