@@ -1763,6 +1763,86 @@ private val X_VIEW_IN_TAB_SCRIPT = """
 """.trimIndent()
 
 /**
+ * Viewer tabs opened from the Likes / Bookmarks lists: an up/down swipe must not scroll
+ * X's recommendations; it asks the app for the previous / next video of THAT list
+ * (console message "[MDLIST] next|prev"). Idempotent.
+ */
+private val X_LIST_SWIPE_SCRIPT = """
+(() => {
+  if(window.__mydownloadListSwipe)return;
+  window.__mydownloadListSwipe=true;
+  let s=null,vertical=false,fired=false;
+  const route=()=>/\/status\/\d+\/mediaviewer\/?$/i.test(location.pathname);
+  const bad=e=>e.target instanceof Element&&!!e.target.closest(
+    '#mydownload-optional-x-progress,[role="slider"],input,[data-testid="playButton"]');
+  const zoomed=()=>{try{return !!(window.__mydownloadMediaZoom&&
+    window.__mydownloadMediaZoom.isZoomed&&window.__mydownloadMediaZoom.isZoomed());}catch(_){return false;}};
+  window.addEventListener('touchstart',e=>{
+    s=null;vertical=false;fired=false;
+    if(e.touches.length!==1||!route()||bad(e)||zoomed())return;
+    const t=e.touches[0];s={x:t.clientX,y:t.clientY};
+  },{capture:true,passive:true});
+  window.addEventListener('touchmove',e=>{
+    if(!s)return;
+    if(e.touches.length!==1){s=null;vertical=false;return;}
+    const t=e.touches[0],dx=t.clientX-s.x,dy=t.clientY-s.y;
+    if(!vertical){
+      if(Math.abs(dy)>6&&Math.abs(dy)>Math.abs(dx)*1.4)vertical=true;
+      else if(Math.abs(dx)>14){s=null;return;}
+    }
+    if(vertical){if(e.cancelable)e.preventDefault();e.stopImmediatePropagation();}
+  },{capture:true,passive:false});
+  window.addEventListener('touchend',e=>{
+    if(!s)return;
+    const t=e.changedTouches[0],dy=t.clientY-s.y,was=vertical;
+    s=null;vertical=false;
+    if(!was)return;
+    if(e.cancelable)e.preventDefault();
+    e.stopImmediatePropagation();
+    if(Math.abs(dy)>60&&!fired){
+      fired=true;
+      try{console.log('[MDLIST] '+(dy<0?'next':'prev'));}catch(_){}
+    }
+  },{capture:true,passive:false});
+})()
+""".trimIndent()
+
+/** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
+private fun xListNeighborScript(currentId: String, dir: Int): String = """
+(() => {
+  const cur='__ID__',dir=__DIR__;
+  const hasVid=a=>!!a.querySelector('video,[data-testid="videoPlayer"],[data-testid="videoComponent"],'+
+    '[data-testid="playButton"],button[aria-label*="查看媒體"],button[aria-label*="View media" i]');
+  const info=a=>{
+    for(const t of a.querySelectorAll('a[href*="/status/"] time')){
+      const l=t.closest('a');
+      if(!l||l.closest('[role="link"][tabindex]:not(a)'))continue;
+      const m=/^\/([^\/?#]+)\/status\/(\d+)/.exec(l.getAttribute('href')||'');
+      if(m)return {h:m[1],id:m[2]};
+    }
+    for(const l of a.querySelectorAll('a[href*="/status/"]')){
+      const w=l.closest('[role="link"][tabindex]:not(a)');
+      if(w&&a.contains(w)&&w!==a)continue;
+      const m=/^\/([^\/?#]+)\/status\/(\d+)/.exec(l.getAttribute('href')||'');
+      if(m)return {h:m[1],id:m[2]};
+    }
+    return null;
+  };
+  const list=Array.from(document.querySelectorAll('article')).map(a=>({a:a,i:info(a)}));
+  const idx=list.findIndex(x=>x.i&&x.i.id===cur);
+  if(idx<0)return 'lost';
+  for(let k=idx+dir;k>=0&&k<list.length;k+=dir){
+    const x=list[k];
+    if(x.i&&hasVid(x.a)){
+      try{x.a.scrollIntoView({block:'center'});}catch(_){}
+      return JSON.stringify(x.i);
+    }
+  }
+  return 'none';
+})()
+""".trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
+
+/**
  * Viewer tabs only. The post page opened from a list shows the video inline and
  * needs one more real tap to enter X's own playback viewer. X ignores scripted
  * clicks, so this only REPORTS where the player is; the app then sends a genuine
@@ -2704,6 +2784,61 @@ fun MultiTabBrowser(
         return true
     }
 
+    /** The Likes / Bookmarks lists, whose order the viewer's up/down swipe follows. */
+    fun isOrderedListUrl(url: String): Boolean {
+        val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrDefault("")
+        return Regex("^/(?:i/bookmarks(?:/\\d+)?|[^/]+/likes)/?$").matches(path)
+    }
+
+    val lastListStep = remember(context) { LongArray(1) }
+
+    /** Swipe in a viewer tab: show the previous/next video of the list tab underneath. */
+    fun stepListVideo(tab: TabViewState, dir: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastListStep[0] < 900L) return
+        val parent = tab.parentTabId?.let { id -> tabs.firstOrNull { it.id == id } } ?: return
+        if (!isOrderedListUrl(parent.url)) return
+        val parentWeb = webViews[parent.id]
+        val viewerWeb = webViews[tab.id] ?: return
+        val cur = Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1) ?: return
+        if (parentWeb == null) {
+            AppLog.log("返回", "清單分頁已不在記憶體，無法上下切換")
+            return
+        }
+        lastListStep[0] = now
+        parentWeb.evaluateJavascript(xListNeighborScript(cur, dir)) { raw ->
+            val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
+            AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + text.take(60))
+            val json = runCatching { JSONObject(text) }.getOrNull()
+            if (json == null) {
+                Toast.makeText(
+                    context,
+                    if (text == "none") (if (dir > 0) "已是清單最後一則" else "已是清單第一則")
+                    else "找不到清單中的位置",
+                    Toast.LENGTH_SHORT
+                ).show()
+                lastListStep[0] = 0L
+                return@evaluateJavascript
+            }
+            val id = json.optString("id")
+            val handle = json.optString("h")
+            if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
+            viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
+            host.postDelayed({
+                if (webViews[tab.id] !== viewerWeb || tabs.none { it.id == tab.id }) return@postDelayed
+                viewerWeb.evaluateJavascript(
+                    "(function(){return !!document.querySelector('video')})()"
+                ) { has ->
+                    if (has != "true" && webViews[tab.id] === viewerWeb) {
+                        AppLog.log("返回", "清單切換：播放頁沒有影片，改走貼文頁")
+                        tab.autoEnterStarted = false
+                        viewerWeb.loadUrl("https://x.com/i/status/" + id)
+                    }
+                }
+            }, 5000L)
+        }
+    }
+
     /** Close a login/popup tab and return to the page that opened it. */
     fun closePopupTab(id: String): Boolean {
         val parentId = popupParents.remove(id) ?: return false
@@ -2946,6 +3081,10 @@ fun MultiTabBrowser(
             override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
                 val text = message?.message().orEmpty()
                 if (text.startsWith("[MDVIT]")) AppLog.log("點擊", text.removePrefix("[MDVIT]").trim())
+                if (text.startsWith("[MDLIST]")) {
+                    val dir = if (text.contains("next")) 1 else -1
+                    if (tab.id == activeId) stepListVideo(tab, dir)
+                }
                 if (text.startsWith("[MDEXT]")) {
                     AppLog.log("點擊", "擋下外部連結 " + text.removePrefix("[MDEXT]").trim())
                     showBlockedLinkToast()
@@ -3475,6 +3614,12 @@ fun MultiTabBrowser(
                     }
                     if (selected.url.contains("/mediaviewer", ignoreCase = true)) {
                         browser.evaluateJavascript(X_MEDIAVIEWER_INFO_SCRIPT, null)
+                    }
+                    if (selected.url.contains("/mediaviewer", ignoreCase = true) &&
+                        selected.parentTabId != null &&
+                        tabs.firstOrNull { it.id == selected.parentTabId }
+                            ?.let { isOrderedListUrl(it.url) } == true) {
+                        browser.evaluateJavascript(X_LIST_SWIPE_SCRIPT, null)
                     }
                     if (heavyTick && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
                         browser.evaluateJavascript(X_LAYOUT_DIAG_SCRIPT) { raw ->
