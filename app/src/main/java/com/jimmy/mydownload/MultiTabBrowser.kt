@@ -1630,7 +1630,7 @@ private val X_VIEW_IN_TAB_SCRIPT = """
 
   const MAX_TAP_MS=350, MAX_MOVE=14;
   let start=null, swallowClickUntil=0;
-  const listPage=()=>/^\/(?:home|i\/bookmarks(?:\/\d+)?|[^\/]+\/likes)\/?$/.test(
+  const listPage=()=>/^\/(?:home|i\/bookmarks(?:\/\d+)?|i\/history(?:\/likes)?|[^\/]+\/likes)\/?$/.test(
     location.pathname);
   const interactive=el=>!!el.closest(
     'button,a,input,textarea,select,[role="button"],[role="link"],'+
@@ -2706,7 +2706,7 @@ fun MultiTabBrowser(
         val base = popupParents[tab.id]?.let { id -> tabs.firstOrNull { it.id == id } } ?: tab
         if (!BrowserVideoDiscovery.isXPage(base.url)) return false
         val path = runCatching { java.net.URI(base.url).path.orEmpty() }.getOrDefault("")
-        return Regex("^/(?:home|i/bookmarks(?:/\\d+)?|[^/]+/likes)/?$").matches(path)
+        return Regex("^/(?:home|i/bookmarks(?:/\\d+)?|i/history(?:/likes)?|[^/]+/likes)/?$").matches(path)
     }
 
     fun closeTab(id: String) {
@@ -2787,7 +2787,7 @@ fun MultiTabBrowser(
     /** The Likes / Bookmarks lists, whose order the viewer's up/down swipe follows. */
     fun isOrderedListUrl(url: String): Boolean {
         val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrDefault("")
-        return Regex("^/(?:i/bookmarks(?:/\\d+)?|[^/]+/likes)/?$").matches(path)
+        return Regex("^/(?:i/bookmarks(?:/\\d+)?|i/history(?:/likes)?|[^/]+/likes)/?$").matches(path)
     }
 
     val lastListStep = remember(context) { LongArray(1) }

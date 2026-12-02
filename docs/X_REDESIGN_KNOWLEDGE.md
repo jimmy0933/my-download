@@ -288,3 +288,6 @@
 - 僅限父分頁為 `/i/bookmarks` 或 `/<handle>/likes` 的檢視分頁（首頁不做）。`X_LIST_SWIPE_SCRIPT` 攔截垂直滑動（不讓 X 捲推薦內容），丟出 `[MDLIST] next|prev`；`stepListVideo` 對（暫停中但仍存活的）清單分頁執行 `xListNeighborScript` 取得前/後一則「有影片」的貼文，再把檢視分頁 `loadUrl` 成該則 `/handle/status/ID/mediaviewer`（5 秒沒影片則改走貼文頁）。
 - 已知限制：清單分頁暫停/未附著時，X 不會再載入更多貼文，所以只能切到「已載入」的鄰居；到底會顯示「已是清單最後一則」。返回時清單已捲到最後看的那則。
 - 此功能曾做過三次都被還原（不穩）；若再出問題，先看 log 標籤「返回」的 `清單下一則 … 結果=`。
+
+## 陷阱：「喜歡/書籤」其實是 /i/history 與 /i/history/likes
+- 使用者實際的書籤/喜歡清單路徑是 `/i/history`（書籤分頁）與 `/i/history/likes`（喜歡分頁），不是 `/i/bookmarks`、`/<handle>/likes`。所有「清單頁」判斷（點擊開檢視分頁、封鎖外部連結、清單內上下滑）都要同時涵蓋這兩個路徑。
