@@ -2015,10 +2015,10 @@ private val X_MEDIAVIEWER_INFO_SCRIPT = """
     '[aria-label*="喜歡"],[aria-label*="書籤"],[aria-label*="Like" i],[aria-label*="Bookmark" i]';
   const more=/^(?:顯示更多|显示更多|Show more|…|\.\.\.|翻譯自.*|翻译自.*|Translated from.*|顯示原文|显示原文|Show original)$/i;
   const follow=/^(?:跟隨|跟随|關注|关注|Follow|Following|正在跟隨|正在跟随|已跟隨|已跟随)$/i;
-  const scan=()=>{
+  const scan=root=>{
   // The blue verified tick next to the author name.
   let n=0;
-  for(const badge of document.querySelectorAll(
+  for(const badge of (root||document).querySelectorAll(
       '[data-testid="icon-verified"],svg[aria-label*="認證"],svg[aria-label*="已驗證"],'+
       'svg[aria-label*="Verified" i]')){
     if(badge.hasAttribute('data-mydownload-hide-info'))continue;
@@ -2029,7 +2029,7 @@ private val X_MEDIAVIEWER_INFO_SCRIPT = """
     badge.setAttribute('data-mydownload-hide-info','1');
     n++;
   }
-  const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+  const walker=document.createTreeWalker(root||document.body,NodeFilter.SHOW_TEXT);
   let node;
   while((node=walker.nextNode())){
     const text=(node.nodeValue||'').trim();
@@ -2062,25 +2062,41 @@ private val X_MEDIAVIEWER_INFO_SCRIPT = """
   // X rebuilds the overlay (first clip loading, tapping the video) faster than the app's
   // polling; re-hide on every DOM change and shortly after every tap.
   if(!window.__mydownloadHideInfoObs){
-    let timer=0;
-    const later=ms=>{
+    let timer=0,full=false;
+    const pending=new Set();
+    const later=(ms,all)=>{
+      if(all)full=true;
       if(timer)return;
       timer=setTimeout(()=>{
         timer=0;
+        const roots=Array.from(pending),doFull=full||roots.length>40;
+        pending.clear();full=false;
         if(!/\/status\/\d+\/mediaviewer\/?$/i.test(location.pathname))return;
-        try{window.__mydownloadHideInfoScan&&window.__mydownloadHideInfoScan();}catch(_){}
+        const f=window.__mydownloadHideInfoScan;
+        if(!f)return;
+        try{
+          if(doFull)f();
+          else for(const r of roots)if(r.isConnected)f(r);
+        }catch(_){}
       },ms);
     };
+    // Only newly ADDED nodes matter (X rebuilding the overlay). Counter / clock text updates
+    // and removals are ignored, and only the added subtrees are scanned: scanning the whole
+    // page on every mutation made the player stutter.
     window.__mydownloadHideInfoObs=new MutationObserver(list=>{
       for(const m of list){
-        const t=m.target&&m.target.nodeType===1?m.target:m.target&&m.target.parentElement;
-        if(t&&t.closest&&t.closest('#mydownload-optional-x-progress'))continue;
-        later(60);return;
+        if(!m.addedNodes||!m.addedNodes.length)continue;
+        for(const n of m.addedNodes){
+          const el=n.nodeType===1?n:n.parentElement;
+          if(!el||!el.closest||el.closest('#mydownload-optional-x-progress,video,button,[role="slider"]'))continue;
+          pending.add(el);
+        }
       }
+      if(pending.size)later(160,false);
     });
-    window.__mydownloadHideInfoObs.observe(document.body,{childList:true,subtree:true,characterData:true});
+    window.__mydownloadHideInfoObs.observe(document.body,{childList:true,subtree:true});
     for(const ev of ['touchend','click']){
-      document.addEventListener(ev,()=>{later(0);setTimeout(()=>later(0),150);setTimeout(()=>later(0),500);},{capture:true,passive:true});
+      document.addEventListener(ev,()=>{later(0,true);setTimeout(()=>later(0,true),150);setTimeout(()=>later(0,true),500);},{capture:true,passive:true});
     }
   }
   return 'hid:'+scan();
