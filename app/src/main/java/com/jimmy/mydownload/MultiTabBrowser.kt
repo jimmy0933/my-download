@@ -2733,6 +2733,41 @@ fun MultiTabBrowser(
         tabs.map { it.id }.filter { it != main && it !in keep }.forEach { closeTab(it) }
     }
 
+    /**
+     * X sometimes leaves its player route frozen on a cold load: no <video>, or a video that
+     * never gets data / controls (the viewer then shows a still frame, no progress bar).
+     * Check after a few seconds; reload once, then fall back to the post page (the viewer
+     * auto-enter then taps the player for the user).
+     */
+    fun viewerNoVideoFallback(
+        tab: TabViewState, web: WebView, postId: String,
+        delayMs: Long = 5000L, retried: Boolean = false
+    ) {
+        host.postDelayed({
+            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
+            web.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
+                "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
+                "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
+                "button[aria-label*=\"Mute\" i]');" +
+                "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}" +
+                "return ((v.readyState>=2||v.currentTime>0)&&c)?'ok':'stuck:'+v.readyState+':'+c})()"
+            ) { raw ->
+                val state = raw.orEmpty().trim('"')
+                if (state == "ok" || webViews[tab.id] !== web) return@evaluateJavascript
+                if (!retried && state != "novideo") {
+                    AppLog.log("返回", "播放頁卡住（" + state + "），重新載入一次 " + postId)
+                    web.reload()
+                    viewerNoVideoFallback(tab, web, postId, 6000L, true)
+                } else {
+                    AppLog.log("返回", "播放頁沒有正常載入（" + state + "），改走貼文頁 " + postId)
+                    tab.autoEnterStarted = false
+                    web.loadUrl("https://x.com/i/status/" + postId)
+                }
+            }
+        }, delayMs)
+    }
+
     /** Opens an X video from a list in a new tab; the list's WebView stays untouched. */
     fun openViewerTab(parent: TabViewState, parentWeb: WebView?, url: String) {
         if (!BrowserAddress.isWebUrl(url) || !BrowserVideoDiscovery.isXPage(url)) return
@@ -2774,41 +2809,6 @@ fun MultiTabBrowser(
         if (parent != null) selectTab(parent)
         closeTab(tab.id)
         return true
-    }
-
-    /**
-     * X sometimes leaves its player route frozen on a cold load: no <video>, or a video that
-     * never gets data / controls (the viewer then shows a still frame, no progress bar).
-     * Check after a few seconds; reload once, then fall back to the post page (the viewer
-     * auto-enter then taps the player for the user).
-     */
-    fun viewerNoVideoFallback(
-        tab: TabViewState, web: WebView, postId: String,
-        delayMs: Long = 5000L, retried: Boolean = false
-    ) {
-        host.postDelayed({
-            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
-            web.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
-                "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
-                "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
-                "button[aria-label*=\"Mute\" i]');" +
-                "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}" +
-                "return ((v.readyState>=2||v.currentTime>0)&&c)?'ok':'stuck:'+v.readyState+':'+c})()"
-            ) { raw ->
-                val state = raw.orEmpty().trim('"')
-                if (state == "ok" || webViews[tab.id] !== web) return@evaluateJavascript
-                if (!retried && state != "novideo") {
-                    AppLog.log("返回", "播放頁卡住（" + state + "），重新載入一次 " + postId)
-                    web.reload()
-                    viewerNoVideoFallback(tab, web, postId, 6000L, true)
-                } else {
-                    AppLog.log("返回", "播放頁沒有正常載入（" + state + "），改走貼文頁 " + postId)
-                    tab.autoEnterStarted = false
-                    web.loadUrl("https://x.com/i/status/" + postId)
-                }
-            }
-        }, delayMs)
     }
 
     /** The Likes / Bookmarks lists, whose order the viewer's up/down swipe follows. */
