@@ -291,3 +291,6 @@
 
 ## 陷阱：「喜歡/書籤」其實是 /i/history 與 /i/history/likes
 - 使用者實際的書籤/喜歡清單路徑是 `/i/history`（書籤分頁）與 `/i/history/likes`（喜歡分頁），不是 `/i/bookmarks`、`/<handle>/likes`。所有「清單頁」判斷（點擊開檢視分頁、封鎖外部連結、清單內上下滑）都要同時涵蓋這兩個路徑。
+
+## 陷阱：從作者頁返回後影片沒載入（無法播放）
+- 以 `loadUrl(clip)` 重新載入播放路由時，X 偶爾不渲染 `<video>`（冷載入問題）。所有重新載入播放頁的地方都要掛 `viewerNoVideoFallback`：4 秒內沒有 video 就改走貼文頁並讓自動進入播放器接手。
