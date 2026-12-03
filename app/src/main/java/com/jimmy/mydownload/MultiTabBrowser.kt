@@ -2784,6 +2784,26 @@ fun MultiTabBrowser(
         return true
     }
 
+    /**
+     * X sometimes renders its player route without any video on a cold load. If the viewer
+     * tab still has no <video> after a few seconds, open the post page instead (the viewer
+     * auto-enter then taps the player for the user).
+     */
+    fun viewerNoVideoFallback(tab: TabViewState, web: WebView, postId: String, delayMs: Long = 4000L) {
+        host.postDelayed({
+            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
+            web.evaluateJavascript(
+                "(function(){return !!document.querySelector('video')})()"
+            ) { has ->
+                if (has != "true" && webViews[tab.id] === web) {
+                    AppLog.log("返回", "重新載入後沒有影片，改走貼文頁 " + postId)
+                    tab.autoEnterStarted = false
+                    web.loadUrl("https://x.com/i/status/" + postId)
+                }
+            }
+        }, delayMs)
+    }
+
     /** The Likes / Bookmarks lists, whose order the viewer's up/down swipe follows. */
     fun isOrderedListUrl(url: String): Boolean {
         val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrDefault("")
@@ -3252,6 +3272,8 @@ fun MultiTabBrowser(
                     tab.clipBeforeProfile = null
                     tab.autoEnterStarted = false
                     web.loadUrl(clip)
+                    Regex("/status/(\\d+)").find(clip)?.groupValues?.get(1)
+                        ?.let { viewerNoVideoFallback(tab, web, it) }
                     return
                 }
                 if (web.canGoBack()) {
