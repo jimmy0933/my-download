@@ -2758,18 +2758,10 @@ fun MultiTabBrowser(
         // seconds (X refused a cold load), fall back to the post page + auto-enter.
         val postId = Regex("/status/(\\d+)").find(url)?.groupValues?.get(1)
         if (postId != null && url.endsWith("/mediaviewer", ignoreCase = true)) {
-            host.postDelayed({
-                val web = webViews[child.id] ?: return@postDelayed
-                if (tabs.none { it.id == child.id }) return@postDelayed
-                web.evaluateJavascript(
-                    "(function(){return !!document.querySelector('video')})()"
-                ) { has ->
-                    if (has != "true" && webViews[child.id] === web) {
-                        AppLog.log("返回", "播放頁沒有影片，改走貼文頁")
-                        web.loadUrl("https://x.com/i/status/" + postId)
-                    }
-                }
-            }, 5000L)
+            webViews[child.id]?.let { viewerNoVideoFallback(child, it, postId) }
+                ?: host.postDelayed({
+                    webViews[child.id]?.let { viewerNoVideoFallback(child, it, postId, 4000L) }
+                }, 1000L)
         }
         child.parentTabId = parent.id
     }
@@ -2785,18 +2777,33 @@ fun MultiTabBrowser(
     }
 
     /**
-     * X sometimes renders its player route without any video on a cold load. If the viewer
-     * tab still has no <video> after a few seconds, open the post page instead (the viewer
+     * X sometimes leaves its player route frozen on a cold load: no <video>, or a video that
+     * never gets data / controls (the viewer then shows a still frame, no progress bar).
+     * Check after a few seconds; reload once, then fall back to the post page (the viewer
      * auto-enter then taps the player for the user).
      */
-    fun viewerNoVideoFallback(tab: TabViewState, web: WebView, postId: String, delayMs: Long = 4000L) {
+    fun viewerNoVideoFallback(
+        tab: TabViewState, web: WebView, postId: String,
+        delayMs: Long = 5000L, retried: Boolean = false
+    ) {
         host.postDelayed({
             if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
             web.evaluateJavascript(
-                "(function(){return !!document.querySelector('video')})()"
-            ) { has ->
-                if (has != "true" && webViews[tab.id] === web) {
-                    AppLog.log("返回", "重新載入後沒有影片，改走貼文頁 " + postId)
+                "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
+                "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
+                "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
+                "button[aria-label*=\"Mute\" i]');" +
+                "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}" +
+                "return ((v.readyState>=2||v.currentTime>0)&&c)?'ok':'stuck:'+v.readyState+':'+c})()"
+            ) { raw ->
+                val state = raw.orEmpty().trim('"')
+                if (state == "ok" || webViews[tab.id] !== web) return@evaluateJavascript
+                if (!retried && state != "novideo") {
+                    AppLog.log("返回", "播放頁卡住（" + state + "），重新載入一次 " + postId)
+                    web.reload()
+                    viewerNoVideoFallback(tab, web, postId, 6000L, true)
+                } else {
+                    AppLog.log("返回", "播放頁沒有正常載入（" + state + "），改走貼文頁 " + postId)
                     tab.autoEnterStarted = false
                     web.loadUrl("https://x.com/i/status/" + postId)
                 }
@@ -2844,18 +2851,7 @@ fun MultiTabBrowser(
             val handle = json.optString("h")
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
             viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
-            host.postDelayed({
-                if (webViews[tab.id] !== viewerWeb || tabs.none { it.id == tab.id }) return@postDelayed
-                viewerWeb.evaluateJavascript(
-                    "(function(){return !!document.querySelector('video')})()"
-                ) { has ->
-                    if (has != "true" && webViews[tab.id] === viewerWeb) {
-                        AppLog.log("返回", "清單切換：播放頁沒有影片，改走貼文頁")
-                        tab.autoEnterStarted = false
-                        viewerWeb.loadUrl("https://x.com/i/status/" + id)
-                    }
-                }
-            }, 5000L)
+            viewerNoVideoFallback(tab, viewerWeb, id)
         }
     }
 
