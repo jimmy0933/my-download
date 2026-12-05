@@ -1030,7 +1030,7 @@ private val X_MEDIA_PINCH_ZOOM_SCRIPT = """
     }
   };
   const chooseMedia = (x,y) => {
-    const candidates=[...document.querySelectorAll('video,img')]
+    const candidates=[...document.querySelectorAll('video,img,div[style*="background-image"]')]
       .map(media=>({media,rect:media.getBoundingClientRect()}))
       .filter(({rect})=>visible(rect) && rect.width>=120 && rect.height>=80)
       .map(item=>{
@@ -1127,6 +1127,14 @@ private val X_MEDIA_PINCH_ZOOM_SCRIPT = """
       if (!state.nativePinch) state.mode='pinch';
       if (e.cancelable) e.preventDefault();
       e.stopImmediatePropagation();
+    } else if (e.touches.length===1 && state.media && state.media.tagName!=='VIDEO' &&
+               state.scale>1.01) {
+      // A zoomed PHOTO is dragged with one finger (X would swipe to the next photo).
+      state.mode='pan1';
+      state.startX=e.touches[0].clientX;state.startY=e.touches[0].clientY;
+      state.startPanX=state.x;state.startPanY=state.y;
+      if (e.cancelable) e.preventDefault();
+      e.stopImmediatePropagation();
     } else if (e.touches.length===1 && videoViewer()) {
       // One finger may select the next/previous clip, never pan the zoomed media.
       state.singleStart={x:e.touches[0].clientX,y:e.touches[0].clientY};
@@ -1148,6 +1156,12 @@ private val X_MEDIA_PINCH_ZOOM_SCRIPT = """
       }
     }
     if (!state.media || !viewer()) return;
+    if (e.touches.length===1 && state.mode==='pan1') {
+      movePan({clientX:e.touches[0].clientX,clientY:e.touches[0].clientY});
+      if(e.cancelable)e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (e.touches.length===2 &&
         (state.mode==='pinch' || state.nativePinch)) {
       if (!state.nativePinch && state.startDistance>0) {

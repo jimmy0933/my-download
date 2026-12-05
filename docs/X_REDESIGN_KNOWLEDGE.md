@@ -300,3 +300,6 @@
 
 ## 效能：隱藏作者/說明的 MutationObserver 不可掃整頁
 - 每次 DOM 變動都掃整頁文字節點（含 getBoundingClientRect）會讓播放頁變卡（剩餘時間、計數器一直在更新）。改為只處理「新增的節點」子樹、略過 video/按鈕/滑桿/自家進度條與純文字更新，且 160ms 節流；點擊後的補掃（0/150/500ms）才做整頁。
+
+## 圖片放大
+- `X_MEDIA_PINCH_ZOOM_SCRIPT` 的目標元素除了 `video,img` 也包含 `div[style*="background-image"]`（X 新版圖片可能是背景圖）；放大後的圖片（非 video）支援單指拖曳（`mode='pan1'`），影片仍只允許雙指。
