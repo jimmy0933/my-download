@@ -220,7 +220,7 @@ class DownloadService : Service() {
     private fun notification(title: String, percentage: Int): Notification =
         Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("My Download")
+            .setContentTitle("myX")
             .setContentText(title)
             .setOnlyAlertOnce(true)
             .setProgress(100, percentage.coerceIn(0, 100), percentage <= 0)
