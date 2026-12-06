@@ -389,6 +389,15 @@ fun DownloadSettingsScreen(
                     onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(hideShare = it)) }
                 )
                 HorizontalDivider(color = Color(0xFF304458))
+                Text("原生播放器（試用）", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold)
+                XVisibilitySetting(
+                    title = "用手機原生播放器播放",
+                    description = "從清單點開的影片改用手機播放器播放（較順、可雙擊快轉、上下滑換片）。右上角地球鈕可切回網頁（按讚／書籤）。播放失敗會自動切回網頁。",
+                    hidden = xDisplayOptions.useNativePlayer,
+                    onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(useNativePlayer = it)) }
+                )
+                HorizontalDivider(color = Color(0xFF304458))
                 Text("X 播放進度條", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
                 Text(
