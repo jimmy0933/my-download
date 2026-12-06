@@ -232,7 +232,13 @@ private class TabViewState(record: BrowserTabRecord) {
     var viewerScrollTop: Int = -1
     var viewerRestoreUntil: Long = 0L
     /** The clip this viewer tab was showing before it went to an author's profile. */
-    var clipBeforeProfile: String? = null
+    /**
+     * Pages to return to on Back, newest last: the clip left for an author's profile, the
+     * profile left for one of its clips, and so on. Reloaded with loadUrl because X replaces
+     * its own history entries on these transitions.
+     */
+    val returnStack = ArrayList<String>()
+    var returnRestoreUntil: Long = 0L
     val mediaSources = mutableStateListOf<String>()
     fun record() = BrowserTabRecord(id, url, title)
 }
@@ -3223,12 +3229,19 @@ fun MultiTabBrowser(
                 if (!gallerySwipe) tab.scrollY = 0
                 // X replaces the clip's history entry when going to a profile, so Back would
                 // land on a DIFFERENT, earlier clip. Remember the clip to reload it instead.
-                if (tab.parentTabId != null && url != null) {
-                    if (XMediaNavigation.isMediaViewer(oldPage) &&
-                        !XMediaNavigation.isMediaViewer(url) &&
-                        BrowserVideoDiscovery.isXPage(url)) tab.clipBeforeProfile = oldPage
-                    else if (XMediaNavigation.isMediaViewer(url) &&
-                        url != tab.clipBeforeProfile) tab.clipBeforeProfile = null
+                if (tab.parentTabId != null && url != null && BrowserVideoDiscovery.isXPage(url) &&
+                    System.currentTimeMillis() > tab.returnRestoreUntil) {
+                    val oldPath = runCatching { java.net.URI(oldPage).path.orEmpty() }.getOrDefault("")
+                    val oldIsProfile = Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$")
+                        .matches(oldPath) &&
+                        !Regex("^/(home|explore|search|notifications|messages|i)(/.*)?$").matches(oldPath)
+                    val toViewer = XMediaNavigation.isMediaViewer(url)
+                    if (XMediaNavigation.isMediaViewer(oldPage) && !toViewer) {
+                        tab.returnStack.add(oldPage)          // clip -> author profile
+                    } else if (oldIsProfile && toViewer) {
+                        tab.returnStack.add(oldPage)          // profile -> one of its clips
+                    }
+                    if (tab.returnStack.size > 20) tab.returnStack.removeAt(0)
                 }
                 tab.url = url
                 // Viewer swipes should never trigger our saved-page scroll restoration.
@@ -3532,17 +3545,19 @@ fun MultiTabBrowser(
         run {
             val tab = tabs.firstOrNull { it.id == activeId } ?: return@run
             val web = webViews[tab.id] ?: return@run
-            if (tab.parentTabId != null && !XMediaNavigation.isMediaViewer(tab.url)) {
-                val clip = tab.clipBeforeProfile
-                if (clip != null) {
-                    AppLog.log("返回", "從作者頁回到影片 " + clip.takeLast(40))
-                    tab.clipBeforeProfile = null
-                    tab.autoEnterStarted = false
-                    web.loadUrl(clip)
-                    Regex("/status/(\\d+)").find(clip)?.groupValues?.get(1)
+            if (tab.parentTabId != null && tab.returnStack.isNotEmpty()) {
+                val target = tab.returnStack.removeAt(tab.returnStack.size - 1)
+                AppLog.log("返回", "回到上一頁 " + target.takeLast(48) + " 剩" + tab.returnStack.size)
+                tab.returnRestoreUntil = System.currentTimeMillis() + 3000L
+                tab.autoEnterStarted = false
+                web.loadUrl(target)
+                if (XMediaNavigation.isMediaViewer(target)) {
+                    Regex("/status/(\\d+)").find(target)?.groupValues?.get(1)
                         ?.let { viewerNoVideoFallback(tab, web, it) }
-                    return
                 }
+                return
+            }
+            if (tab.parentTabId != null && !XMediaNavigation.isMediaViewer(tab.url)) {
                 if (web.canGoBack()) {
                     web.goBack()
                     return
@@ -4152,7 +4167,7 @@ fun MultiTabBrowser(
             // found it is a black loading screen; after that, the built-in player.
             val nativeEntry = nativeStreams[selected.id]
             // An author's profile opened from the player is browsed as a web page; Back
-            // returns to the clip (clipBeforeProfile).
+            // returns to the clip (returnStack).
             val onProfile = runCatching { java.net.URI(selected.url).path.orEmpty() }
                 .getOrDefault("").let { path ->
                     Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$").matches(path) &&
