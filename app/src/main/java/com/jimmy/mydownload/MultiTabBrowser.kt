@@ -4071,34 +4071,39 @@ fun MultiTabBrowser(
             }
         ) {
             AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
+            // Native mode: a viewer tab never shows X's web page. Until the first stream is
+            // found it is a black loading screen; after that, the built-in player.
             val nativeEntry = nativeStreams[selected.id]
-            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null &&
-                nativeEntry != null && selected.url.contains("/mediaviewer", ignoreCase = true) &&
-                nativeHidden[selected.id] != selected.url) {
+            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null) {
                 val nativeTab = selected
-                // While switching, the previous clip stays on screen (paused) until the next
-                // one is ready, instead of flashing X's page.
-                NativeXPlayer(
-                    stream = nativeEntry.stream,
-                    loading = nativeEntry.pageUrl != selected.url,
-                    liked = nativeLiked[selected.id],
-                    bookmarked = nativeBookmarked[selected.id],
-                    onLike = { tapNativeAction(nativeTab, "like") },
-                    onBookmark = { tapNativeAction(nativeTab, "bm") },
-                    userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
-                    modifier = Modifier.fillMaxSize(),
-                    onSwipe = { dir ->
-                        val parentUrl = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url.orEmpty()
-                        if (isOrderedListUrl(parentUrl)) stepListVideo(nativeTab, dir)
-                        else stepXFeed(nativeTab, dir)
-                        pollNativeStream(nativeTab)
-                    },
-                    onShowWeb = { nativeHidden[nativeTab.id] = nativeTab.url },
-                    onFailed = {
-                        nativeHidden[nativeTab.id] = nativeTab.url
-                        Toast.makeText(context, "原生播放失敗，已切回網頁播放", Toast.LENGTH_SHORT).show()
+                if (nativeHidden[selected.id] == selected.url) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        Text("已用外部播放器開啟，按返回回到清單", color = Color.White)
                     }
-                )
+                } else if (nativeEntry == null) {
+                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White.copy(alpha = .8f))
+                    }
+                } else {
+                    // While switching, the previous clip stays on screen (paused) until the next
+                    // one is ready.
+                    NativeXPlayer(
+                        stream = nativeEntry.stream,
+                        loading = nativeEntry.pageUrl != selected.url,
+                        liked = nativeLiked[selected.id],
+                        bookmarked = nativeBookmarked[selected.id],
+                        onLike = { tapNativeAction(nativeTab, "like") },
+                        onBookmark = { tapNativeAction(nativeTab, "bm") },
+                        userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
+                        modifier = Modifier.fillMaxSize(),
+                        onSwipe = { dir ->
+                            val parentUrl = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url.orEmpty()
+                            if (isOrderedListUrl(parentUrl)) stepListVideo(nativeTab, dir)
+                            else stepXFeed(nativeTab, dir)
+                            pollNativeStream(nativeTab)
+                        }
+                    )
+                }
             }
             if (selected.url == BrowserAddress.BLANK_TAB) {
                 Column(

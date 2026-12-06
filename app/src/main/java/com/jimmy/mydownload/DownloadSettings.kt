@@ -34,7 +34,7 @@ data class XDisplayOptions(
     val hideViewerAuthorShortcut: Boolean = false,
     val customXProgressAutoHideSeconds: Int = 0,
     /** Trial: play viewer clips with the phone's own player instead of X's page player. */
-    val useNativePlayer: Boolean = false
+    val useNativePlayer: Boolean = true
 )
 
 /**
@@ -204,7 +204,8 @@ object DownloadSettings {
             showCustomXVideoProgress = prefs.getBoolean(X_SHOW_CUSTOM_VIDEO_PROGRESS, true),
             hideViewerAuthorShortcut = prefs.getBoolean(X_HIDE_VIEWER_AUTHOR_SHORTCUT, false),
             customXProgressAutoHideSeconds = prefs.getInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, 0).coerceIn(0, 30),
-            useNativePlayer = prefs.getBoolean(X_USE_NATIVE_PLAYER, false)
+            // Built-in player is the direction for this app: on unless turned off.
+            useNativePlayer = prefs.getBoolean(X_USE_NATIVE_PLAYER, true)
         )
     }
 

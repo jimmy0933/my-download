@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,8 +142,7 @@ fun NativeXPlayer(
     onLike: () -> Unit = {},
     onBookmark: () -> Unit = {},
     onSwipe: (Int) -> Unit,
-    onShowWeb: () -> Unit,
-    onFailed: () -> Unit
+    onFailed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -161,12 +159,15 @@ fun NativeXPlayer(
         }
     }
 
+    // Shown on the player itself; the app never falls back to X's web page.
+    var errorText by remember { mutableStateOf("") }
     // Counts rendered first frames; the black-screen watchdog compares against it.
     var frames by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 AppLog.log("原生播放", "錯誤 " + error.errorCodeName + " " + (error.message ?: ""))
+                errorText = "這支影片無法播放，上下滑換下一支"
                 failed()
             }
             override fun onRenderedFirstFrame() { frames++ }
@@ -237,6 +238,7 @@ fun NativeXPlayer(
                 "開始 " + video.substringBefore('?').takeLast(60) + (if (audio != null) " +音訊" else "")
             )
         }
+        errorText = ""
         val framesAtStart = frames
         start(stream.video, stream.audio)
         // Black-screen watchdog: no picture after a few seconds -> the single-quality
@@ -251,7 +253,8 @@ fun NativeXPlayer(
             delay(6_000L)
             if (frames != before) return@LaunchedEffect
         }
-        AppLog.log("原生播放", "仍沒有畫面，切回網頁播放")
+        AppLog.log("原生播放", "仍沒有畫面（狀態=" + player.playbackState + "）")
+        errorText = "這支影片沒有畫面，上下滑換下一支"
         failed()
     }
     LaunchedEffect(player, stream) {
@@ -413,6 +416,14 @@ fun NativeXPlayer(
                 )
             }
         }
+        if (errorText.isNotEmpty() && !loading) {
+            Text(
+                errorText, color = Color.White,
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color(0x99000000), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        }
         if (loading) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = .8f),
@@ -459,13 +470,6 @@ fun NativeXPlayer(
             )
         }
         if (controlsVisible) {
-            IconButton(
-                onClick = onShowWeb,
-                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                    .background(Color(0x66000000), RoundedCornerShape(50))
-            ) {
-                Icon(Icons.Default.Language, contentDescription = "切回網頁播放", tint = Color.White)
-            }
             Column(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                     .padding(horizontal = if (isLandscape) 8.dp else 10.dp)
