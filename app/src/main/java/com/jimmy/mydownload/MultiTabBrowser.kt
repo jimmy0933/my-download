@@ -2807,6 +2807,13 @@ fun MultiTabBrowser(
     ) {
         host.postDelayed({
             if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
+            // The user already moved on to another clip: this check is stale. Acting on it
+            // reloaded an OLD clip ("亂跳").
+            if (!tab.url.contains(postId)) return@postDelayed
+            // Built-in player already has this clip: the page's own (paused) video is
+            // irrelevant and would look "stuck".
+            if (currentXOptions.useNativePlayer && nativeStreams[tab.id]?.pageUrl == tab.url)
+                return@postDelayed
             web.evaluateJavascript(
                 "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
                 "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
