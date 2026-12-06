@@ -1,36 +1,60 @@
 package com.jimmy.mydownload
 
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -41,20 +65,57 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** A stream picked from what X's own page player requested. */
 data class NativeXStream(val video: String, val audio: String? = null)
 
+private val PlayerAccent = Color(0xFF91A9FF)
+
+/** Gesture / timeline math, the same as the My Player project's PlayerMath. */
+internal object NativePlayerMath {
+    fun durationLabel(milliseconds: Long): String {
+        val seconds = milliseconds.coerceAtLeast(0) / 1000
+        return if (seconds >= 3600)
+            "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+        else "%02d:%02d".format(seconds / 60, seconds % 60)
+    }
+    fun seek(base: Long, deltaPx: Float, duration: Long): Long {
+        if (duration <= 0) return base.coerceAtLeast(0)
+        return (base + (deltaPx * 65f).toLong()).coerceIn(0, duration)
+    }
+    fun centerTap(x: Float, y: Float, width: Float, height: Float): Boolean =
+        width > 0 && height > 0 && x in (width * .25f)..(width * .75f) &&
+            y in (height * .28f)..(height * .64f)
+    /** -1 = rewind (left 30%), +1 = forward (right 30%), 0 = centre. */
+    fun doubleTapSeekSide(x: Float, width: Float): Int = when {
+        !x.isFinite() || !width.isFinite() || width <= 0f || x < 0f || x > width -> 0
+        x < width * .30f -> -1
+        x >= width * .70f -> 1
+        else -> 0
+    }
+    fun doubleTapSeekPosition(currentMs: Long, side: Int, durationMs: Long): Long {
+        val target = (currentMs.coerceAtLeast(0L) + side.coerceIn(-1, 1) * 10_000L)
+            .coerceAtLeast(0L)
+        return if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+    }
+}
+
 /**
- * Trial: plays the viewer tab's clip with the phone's own player (Media3) on top of the
- * X page, which stays loaded underneath (muted / paused) for likes, bookmarks and the
- * list order. Single tap: controls; double tap left/right: -/+10s; double tap centre:
- * play/pause; vertical swipe: previous/next video of the list.
+ * Plays the viewer tab's X clip with the My Player viewer (Media3) on top of the X page,
+ * which stays loaded underneath (muted / paused) for likes, bookmarks and the list order.
+ *
+ * My Player gestures: tap wakes the timeline, centre tap play/pause, double tap on the
+ * left/right 30% = -/+10s, horizontal drag = scrub, vertical swipe = previous/next clip,
+ * two fingers = zoom/pan, double tap while zoomed = reset. Controls hide after 3s.
  */
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NativeXPlayer(
     stream: NativeXStream,
@@ -65,6 +126,11 @@ fun NativeXPlayer(
     onFailed: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val isLandscape = LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val swipe by rememberUpdatedState(onSwipe)
     val failed by rememberUpdatedState(onFailed)
     val player = remember {
@@ -73,9 +139,6 @@ fun NativeXPlayer(
             playWhenReady = true
         }
     }
-    var playerView by remember { mutableStateOf<PlayerView?>(null) }
-    var feedback by remember { mutableStateOf("") }
-    var feedbackAt by remember { mutableStateOf(0L) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -89,6 +152,36 @@ fun NativeXPlayer(
             player.removeListener(listener)
             player.release()
         }
+    }
+    DisposableEffect(player, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var zoom by remember(stream) { mutableFloatStateOf(1f) }
+    var translation by remember(stream) { mutableStateOf(Offset.Zero) }
+    var currentMs by remember(stream) { mutableLongStateOf(0L) }
+    var durationMs by remember(stream) { mutableLongStateOf(0L) }
+    var controlsVisible by remember(stream) { mutableStateOf(true) }
+    var interaction by remember(stream) { mutableIntStateOf(0) }
+    var switchHint by remember { mutableStateOf<Int?>(null) }
+    var seekHint by remember { mutableStateOf("") }
+    var lastTapTime by remember(stream) { mutableLongStateOf(-1L) }
+    var lastTapPoint by remember(stream) { mutableStateOf(Offset.Zero) }
+    var lastTapSide by remember(stream) { mutableIntStateOf(0) }
+    var pendingTap by remember(stream) { mutableStateOf<Job?>(null) }
+
+    fun showControls() { controlsVisible = true; interaction++ }
+    fun togglePlayback() {
+        if (player.isPlaying) player.pause() else {
+            if (player.duration > 0 && player.currentPosition >= player.duration - 250)
+                player.seekTo(0)
+            player.play()
+        }
+        showControls()
     }
 
     LaunchedEffect(stream) {
@@ -115,90 +208,240 @@ fun NativeXPlayer(
                 (if (stream.audio != null) " +音訊" else "")
         )
     }
-
-    LaunchedEffect(feedbackAt) {
-        if (feedbackAt == 0L) return@LaunchedEffect
-        delay(600)
-        feedback = ""
+    LaunchedEffect(player, stream) {
+        while (isActive) {
+            currentMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L
+            delay(250)
+        }
+    }
+    LaunchedEffect(stream, controlsVisible, interaction) {
+        if (controlsVisible) {
+            delay(3_000L)
+            controlsVisible = false
+        }
+    }
+    LaunchedEffect(switchHint) {
+        if (switchHint != null) { delay(520); switchHint = null }
+    }
+    LaunchedEffect(seekHint) {
+        if (seekHint.isNotEmpty()) { delay(600); seekHint = "" }
     }
 
-    Box(modifier.background(Color.Black)) {
+    val fraction = if (durationMs > 0L) (currentMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         AndroidView(
-            factory = {
-                PlayerView(it).apply {
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(R.layout.view_native_player, null, false)
+                    as PlayerView).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     this.player = player
-                    useController = true
-                    controllerShowTimeoutMs = 2500
-                    setShowNextButton(false)
-                    setShowPreviousButton(false)
-                    keepScreenOn = true
-                    playerView = this
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            update = { it.player = player },
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom; scaleY = zoom
+                translationX = translation.x; translationY = translation.y
+            }
         )
-        // Gesture layer over the picture; the bottom strip is left to the player's own
-        // seek bar and buttons.
-        Box(
-            Modifier.fillMaxWidth().fillMaxHeight(0.8f)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = {
-                            playerView?.let { v ->
-                                if (v.isControllerFullyVisible) v.hideController()
-                                else v.showController()
-                            }
-                        },
-                        onDoubleTap = { at ->
-                            val side = when {
-                                at.x < size.width * 0.4f -> -1
-                                at.x > size.width * 0.6f -> 1
-                                else -> 0
-                            }
-                            if (side == 0) {
-                                if (player.isPlaying) player.pause() else player.play()
-                            } else {
-                                val duration = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-                                player.seekTo(
-                                    (player.currentPosition + side * 10_000L)
-                                        .coerceIn(0L, duration)
-                                )
-                                feedback = if (side < 0) "↶ 10" else "10 ↷"
-                                feedbackAt = System.currentTimeMillis()
+        // One finger vertical: next/previous clip. Horizontal: scrub. Two fingers: zoom.
+        Box(Modifier.fillMaxSize().pointerInput(stream) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var dx = 0f
+                var dy = 0f
+                var transformed = false
+                var origin: Long? = null
+                var wasSeek = false
+                do {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    when {
+                        pressed.size >= 2 -> {
+                            transformed = true
+                            val a = pressed[0]; val b = pressed[1]
+                            val before = (a.previousPosition - b.previousPosition).getDistance()
+                            val after = (a.position - b.position).getDistance()
+                            if (before > 1f && after > 1f) zoom = (zoom * after / before).coerceIn(1f, 5f)
+                            val previousCenter = (a.previousPosition + b.previousPosition) / 2f
+                            val newCenter = (a.position + b.position) / 2f
+                            translation = boundedPan(translation + newCenter - previousCenter,
+                                zoom, size.width.toFloat(), size.height.toFloat())
+                            if (zoom <= 1.01f) translation = Offset.Zero
+                            event.changes.forEach { it.consume() }
+                        }
+                        pressed.size == 1 -> {
+                            val pointer = pressed[0]
+                            val delta = pointer.position - pointer.previousPosition
+                            if (!transformed) { dx += delta.x; dy += delta.y }
+                            val threshold = with(density) { 18.dp.toPx() }
+                            if (!transformed &&
+                                (wasSeek || (abs(dx) > threshold && abs(dx) > abs(dy) * 1.15f))) {
+                                if (!wasSeek) showControls()
+                                wasSeek = true
+                                val start = origin ?: player.currentPosition
+                                origin = start
+                                val target = NativePlayerMath.seek(start, dx, durationMs)
+                                player.seekTo(target)
+                                currentMs = target
+                                pointer.consume()
+                            } else if (zoom > 1.01f) {
+                                translation = boundedPan(translation + Offset(0f, delta.y),
+                                    zoom, size.width.toFloat(), size.height.toFloat())
+                                pointer.consume()
                             }
                         }
+                    }
+                } while (event.changes.any { it.pressed })
+
+                val tapLimit = with(density) { 10.dp.toPx() }
+                val verticalLimit = with(density) { 85.dp.toPx() }
+                val isTap = !transformed && !wasSeek && abs(dx) < tapLimit && abs(dy) < tapLimit
+                if (!transformed && !wasSeek && zoom <= 1.01f &&
+                    abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
+                    pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
+                    val direction = if (dy < 0) 1 else -1
+                    player.pause()
+                    switchHint = direction
+                    swipe(direction)
+                } else if (isTap) {
+                    val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
+                    val isCentral = side == 0 && NativePlayerMath.centerTap(
+                        down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat()
                     )
-                }
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = {
-                            if (abs(total) > size.height * 0.12f) swipe(if (total < 0) 1 else -1)
-                        },
-                        onVerticalDrag = { change, amount ->
-                            total += amount
-                            change.consume()
+                    fun singleTap() {
+                        if (!controlsVisible) showControls()
+                        else if (isCentral) togglePlayback()
+                        else showControls()
+                    }
+                    val now = down.uptimeMillis
+                    val doubleTap = lastTapTime >= 0 && now - lastTapTime in 0L..330L &&
+                        (down.position - lastTapPoint).getDistance() <= with(density) { 48.dp.toPx() }
+                    if (doubleTap && zoom > 1.01f) {
+                        pendingTap?.cancel(); pendingTap = null
+                        lastTapTime = -1; lastTapSide = 0
+                        zoom = 1f; translation = Offset.Zero; showControls()
+                    } else if (doubleTap && side != 0 && side == lastTapSide && zoom <= 1.01f) {
+                        pendingTap?.cancel(); pendingTap = null
+                        lastTapTime = -1; lastTapSide = 0
+                        val target = NativePlayerMath.doubleTapSeekPosition(
+                            player.currentPosition, side, durationMs)
+                        player.seekTo(target)
+                        currentMs = target
+                        seekHint = if (side < 0) "↶ 10" else "10 ↷"
+                        showControls()
+                    } else if (zoom > 1.01f) {
+                        pendingTap?.cancel()
+                        lastTapTime = now; lastTapPoint = down.position; lastTapSide = side
+                        pendingTap = scope.launch {
+                            delay(310)
+                            singleTap()
+                            lastTapTime = -1; lastTapSide = 0; pendingTap = null
                         }
-                    )
+                    } else if (side != 0) {
+                        // A single edge tap only reveals controls; a second one seeks.
+                        pendingTap?.cancel(); pendingTap = null
+                        lastTapTime = now; lastTapPoint = down.position; lastTapSide = side
+                        showControls()
+                    } else {
+                        pendingTap?.cancel(); pendingTap = null
+                        lastTapTime = -1; lastTapSide = 0; singleTap()
+                    }
+                } else {
+                    pendingTap?.cancel(); pendingTap = null
+                    lastTapTime = -1; lastTapSide = 0
                 }
-        )
-        if (feedback.isNotEmpty()) {
+            }
+        })
+        switchHint?.let { direction ->
+            Box(Modifier.align(Alignment.Center)
+                .background(Color.Black.copy(alpha = .32f), CircleShape)
+                .padding(7.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    if (direction > 0) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    if (direction > 0) "下一則" else "上一則",
+                    tint = Color.White.copy(alpha = .87f),
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+        if (seekHint.isNotEmpty()) {
             Text(
-                feedback,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
+                seekHint, color = Color.White,
                 modifier = Modifier.align(Alignment.Center)
                     .background(Color(0x73000000), RoundedCornerShape(22.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
-        IconButton(
-            onClick = onShowWeb,
-            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                .background(Color(0x66000000), RoundedCornerShape(50))
-        ) {
-            Icon(Icons.Default.Language, contentDescription = "切回網頁播放", tint = Color.White)
+        if (controlsVisible) {
+            IconButton(
+                onClick = onShowWeb,
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    .background(Color(0x66000000), RoundedCornerShape(50))
+            ) {
+                Icon(Icons.Default.Language, contentDescription = "切回網頁播放", tint = Color.White)
+            }
+            Column(
+                Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                    .padding(horizontal = if (isLandscape) 8.dp else 10.dp)
+                    .padding(top = 2.dp, bottom = if (isLandscape) 6.dp else 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(NativePlayerMath.durationLabel(currentMs), color = Color.White,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(NativePlayerMath.durationLabel(durationMs), color = Color.White,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                NativeTimeline(
+                    value = fraction,
+                    onChange = { target ->
+                        if (durationMs > 0) {
+                            currentMs = (target.coerceIn(0f, 1f) * durationMs).toLong()
+                            player.seekTo(currentMs)
+                            showControls()
+                        }
+                    },
+                    touchHeight = if (isLandscape) 64.dp else 80.dp
+                )
+            }
         }
     }
+}
+
+/** My Player's thin timeline: a 4dp line with a large transparent touch target. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight: Dp) {
+    val played = PlayerAccent
+    val unplayed = Color.White.copy(alpha = .28f)
+    Slider(
+        value = value.coerceIn(0f, 1f),
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().height(touchHeight),
+        colors = SliderDefaults.colors(
+            thumbColor = played, activeTrackColor = played, inactiveTrackColor = unplayed
+        ),
+        thumb = { Box(Modifier.size(12.dp).background(played, CircleShape)) },
+        track = { state ->
+            Box(Modifier.fillMaxWidth().height(4.dp).background(unplayed, CircleShape)) {
+                Box(
+                    Modifier.fillMaxWidth(state.value.coerceIn(0f, 1f)).fillMaxHeight()
+                        .background(played, CircleShape)
+                )
+            }
+        }
+    )
+}
+
+private fun boundedPan(pan: Offset, zoom: Float, width: Float, height: Float): Offset {
+    val dx = (zoom - 1f).coerceAtLeast(0f) * width / 2f
+    val dy = (zoom - 1f).coerceAtLeast(0f) * height / 2f
+    return Offset(pan.x.coerceIn(-dx, dx), pan.y.coerceIn(-dy, dy))
 }

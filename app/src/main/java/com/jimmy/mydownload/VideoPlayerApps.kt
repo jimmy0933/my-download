@@ -84,7 +84,7 @@ object VideoPlayerApps {
 
     fun streamOptions(context: Context): List<VideoPlayerOption> =
         listOf(
-            VideoPlayerOption(BUILT_IN, "App 內建播放器（可上下滑換片）"),
+            VideoPlayerOption(BUILT_IN, "內建 My Player（可上下滑換片）"),
             VideoPlayerOption(ASK_EVERY_TIME, "每次詢問使用哪個播放器")
         ) + streamPlayers(context)
 
