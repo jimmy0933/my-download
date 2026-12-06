@@ -2736,6 +2736,7 @@ fun MultiTabBrowser(
 
     // Trial native player: viewer tab id -> (page url, stream) and pages switched back to web.
     val nativeStreams = remember(context) { mutableStateMapOf<String, NativeEntry>() }
+    val nativeWaitLogged = remember(context) { HashSet<String>() }
     // Like / bookmark state of the clip on screen (null = button not found).
     val nativeLiked = remember(context) { mutableStateMapOf<String, Boolean?>() }
     val nativeBookmarked = remember(context) { mutableStateMapOf<String, Boolean?>() }
@@ -3082,7 +3083,13 @@ fun MultiTabBrowser(
                     variant != null && audio != null -> NativeXStream(variant, audio)
                     variant != null -> NativeXStream(variant)
                     else -> null
-                } ?: return@evaluateJavascript
+                }
+                if (stream == null) {
+                    if (nativeWaitLogged.add(pageUrl)) {
+                        AppLog.log("原生播放", "等待 X 載入影片來源 影片ID=" + mediaId + " 已捕捉=" + urls.size)
+                    }
+                    return@evaluateJavascript
+                }
                 nativeStreams[tab.id] = NativeEntry(pageUrl, stream, mediaId)
                 refreshNativeActions(tab, web, 400L)
                 AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size)
@@ -3933,9 +3940,16 @@ fun MultiTabBrowser(
                         // The page stays loaded underneath (also while switching clips);
                         // keep its own player silent.
                         if (nativeStreams[selected.id] != null) {
+                            // While a new clip is being found, only MUTE the page: pausing
+                            // X's new card before it fetched its playlist meant X never
+                            // requested the stream and the switch hung until another swipe.
+                            val resolved = nativeStreams[selected.id]?.pageUrl == selected.url
                             browser.evaluateJavascript(
-                                "document.querySelectorAll('video').forEach(function(v){" +
-                                    "v.muted=true;if(!v.paused){try{v.pause()}catch(e){}}})",
+                                if (resolved)
+                                    "document.querySelectorAll('video').forEach(function(v){" +
+                                        "v.muted=true;if(!v.paused){try{v.pause()}catch(e){}}})"
+                                else
+                                    "document.querySelectorAll('video').forEach(function(v){v.muted=true;})",
                                 null
                             )
                         }
