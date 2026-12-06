@@ -1870,6 +1870,13 @@ private fun xListNeighborScript(currentId: String, dir: Int): String = """
       return JSON.stringify(x.i);
     }
   }
+  // Forward past the loaded part: bring the last post into view so X loads the next page
+  // (the current post stays rendered next to it). The app retries afterwards.
+  if(dir>0&&list.length){
+    try{list[list.length-1].a.scrollIntoView({block:'end'});}catch(_){}
+    window.scrollBy(0,innerHeight*0.6);
+    return 'more';
+  }
   return 'none';
 })()
 """.trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
@@ -2888,14 +2895,32 @@ fun MultiTabBrowser(
             return
         }
         lastListStep[0] = now
-        parentWeb.evaluateJavascript(xListNeighborScript(cur, dir)) { raw ->
+        fun attempt(tries: Int) {
+          parentWeb.evaluateJavascript(xListNeighborScript(cur, dir)) { raw ->
             val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
             AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + text.take(60))
             val json = runCatching { JSONObject(text) }.getOrNull()
+            if (json == null && text == "more" && tries < 12) {
+                // The paused, detached list tab cannot load more posts. Attach it (behind the
+                // viewer, out of sight), let X fetch the next page, and try again.
+                if (parentWeb.parent == null) {
+                    host.addView(parentWeb, 0, FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                }
+                parentWeb.onResume()
+                parentWeb.evaluateJavascript(
+                    "document.querySelectorAll('video').forEach(function(v){v.muted=true;try{v.pause()}catch(e){}})", null)
+                if (tries == 0) Toast.makeText(context, "載入更多清單內容…", Toast.LENGTH_SHORT).show()
+                lastListStep[0] = android.os.SystemClock.elapsedRealtime()
+                host.postDelayed({
+                    if (webViews[tab.id] === viewerWeb && tabs.any { it.id == tab.id }) attempt(tries + 1)
+                }, 900L)
+                return@evaluateJavascript
+            }
             if (json == null) {
                 Toast.makeText(
                     context,
-                    if (text == "none") (if (dir > 0) "已是清單最後一則" else "已是清單第一則")
+                    if (text == "none" || text == "more") (if (dir > 0) "已是清單最後一則" else "已是清單第一則")
                     else "找不到清單中的位置",
                     Toast.LENGTH_SHORT
                 ).show()
@@ -2907,7 +2932,9 @@ fun MultiTabBrowser(
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
             viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
             viewerNoVideoFallback(tab, viewerWeb, id)
+          }
         }
+        attempt(0)
     }
 
     /**
