@@ -303,3 +303,8 @@
 
 ## 圖片放大
 - `X_MEDIA_PINCH_ZOOM_SCRIPT` 的目標元素除了 `video,img` 也包含 `div[style*="background-image"]`（X 新版圖片可能是背景圖）；放大後的圖片（非 video）支援單指拖曳（`mode='pan1'`），影片仍只允許雙指。
+
+## 效能：診斷日誌與週期掃描
+- `AppLog.log` 會在 WebView 的 console 回呼（UI 執行緒）被呼叫，每次點擊都會寫檔，偶爾還整檔重寫（裁切）→ 觸控卡頓。改為單一背景執行緒依序寫入（時間格式也在該執行緒，因 SimpleDateFormat 非執行緒安全）。
+- 播放頁「隱藏作者/說明」整頁掃描：由每秒改為每 ~5 秒（進入新網址的前 3 秒仍每秒），平時靠 MutationObserver 與點擊後補掃。
+- 版面診斷 `X_LAYOUT_DIAG_SCRIPT` 改為約每 15 秒一次。
