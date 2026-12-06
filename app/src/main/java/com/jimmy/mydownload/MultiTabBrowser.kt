@@ -3135,7 +3135,10 @@ fun MultiTabBrowser(
     }
 
     /** After a swipe: look for the new clip's stream every 300ms instead of every tick. */
-    fun pollNativeStream(tab: TabViewState, fromUrl: String = tab.url, attempt: Int = 0) {
+    fun pollNativeStream(
+        tab: TabViewState, fromUrl: String = tab.url, attempt: Int = 0,
+        dir: Int = 0, skips: Int = 0
+    ) {
         if (attempt > 30) return
         host.postDelayed({
             val web = webViews[tab.id] ?: return@postDelayed
@@ -3144,9 +3147,24 @@ fun MultiTabBrowser(
             if (tab.url != fromUrl) {
                 if (!tab.url.contains("/mediaviewer", true)) return@postDelayed
                 if (nativeStreams[tab.id]?.pageUrl == tab.url) return@postDelayed
+                // A card with nothing playable (an ad, a photo-only post...): after ~2.7s move
+                // on in the same direction instead of spinning forever.
+                val parentUrl = tabs.firstOrNull { it.id == tab.parentTabId }?.url.orEmpty()
+                // A list step reloads the page (slower) -> wait ~5s there, ~2.7s in the feed.
+                val limit = if (isOrderedListUrl(parentUrl)) 16 else 9
+                if (attempt >= limit && dir != 0 && skips < 3) {
+                    AppLog.log("原生播放", "這張沒有可播影片，自動跳過 " + tab.url.takeLast(40))
+                    val here = tab.url
+                    if (isOrderedListUrl(parentUrl)) {
+                        lastListStep[0] = 0L
+                        stepListVideo(tab, dir)
+                    } else stepXFeed(tab, dir)
+                    pollNativeStream(tab, here, 0, dir, skips + 1)
+                    return@postDelayed
+                }
                 resolveNativeStream(tab, web)
             }
-            pollNativeStream(tab, fromUrl, attempt + 1)
+            pollNativeStream(tab, fromUrl, attempt + 1, dir, skips)
         }, if (attempt == 0) 350L else 300L)
     }
 
@@ -4213,7 +4231,7 @@ fun MultiTabBrowser(
                             val parentUrl = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url.orEmpty()
                             if (isOrderedListUrl(parentUrl)) stepListVideo(nativeTab, dir)
                             else stepXFeed(nativeTab, dir)
-                            pollNativeStream(nativeTab)
+                            pollNativeStream(nativeTab, dir = dir)
                         }
                     )
                 }
