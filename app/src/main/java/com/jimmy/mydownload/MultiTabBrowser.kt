@@ -3622,6 +3622,8 @@ fun MultiTabBrowser(
         var lastCornerDiag = ""
         var lastCornerDiagAt = 0L
         var fillWasOn = false
+        var infoUrl = ""
+        var infoBurst = 0
         while (visible) {
             val heavyTick = tick++ % 5 == 0
             val browser = currentWebView()
@@ -3660,7 +3662,12 @@ fun MultiTabBrowser(
                         fillWasOn = false
                         browser.evaluateJavascript(xMediaviewerFillScript(false), null)
                     }
-                    if (selected.url.contains("/mediaviewer", ignoreCase = true)) {
+                    // Full-page caption/name scan: its MutationObserver and the post-tap
+                    // rescans keep things hidden, so the periodic safety net is every ~5s
+                    // (and on the first ticks of a page), not every second.
+                    if (selected.url != infoUrl) { infoUrl = selected.url; infoBurst = 3 }
+                    if (selected.url.contains("/mediaviewer", ignoreCase = true) &&
+                        (heavyTick || infoBurst-- > 0)) {
                         browser.evaluateJavascript(X_MEDIAVIEWER_INFO_SCRIPT, null)
                     }
                     if (selected.url.contains("/mediaviewer", ignoreCase = true) &&
@@ -3669,7 +3676,8 @@ fun MultiTabBrowser(
                             ?.let { isOrderedListUrl(it.url) } == true) {
                         browser.evaluateJavascript(X_LIST_SWIPE_SCRIPT, null)
                     }
-                    if (heavyTick && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
+                    // Diagnostics only: every ~15s is plenty (it walks computed styles).
+                    if (tick % 15 == 1 && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
                         browser.evaluateJavascript(X_LAYOUT_DIAG_SCRIPT) { raw ->
                             val line = "web=" + browser.width + "x" + browser.height +
                                 " 區域=" + viewportWidth + "x" + viewportHeight +

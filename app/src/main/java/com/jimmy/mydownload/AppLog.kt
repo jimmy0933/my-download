@@ -23,8 +23,21 @@ object AppLog {
         appContext = context.applicationContext
     }
 
+    // Page scripts log taps/layout from WebView callbacks on the UI thread; file I/O there
+    // (and the occasional trim, which rewrites the whole file) caused touch jank. All writes
+    // go to one background thread, which keeps their order.
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AppLog").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }
+
     fun log(tag: String, message: String) {
         val context = appContext ?: return
+        val at = System.currentTimeMillis()
+        // SimpleDateFormat is not thread-safe: format on the single writer thread only.
+        writer.execute { write(context, format.format(Date(at)) + " [" + tag + "] " + message + "\n") }
+    }
+
+    private fun write(context: Context, line: String) {
         synchronized(lock) {
             runCatching {
                 val file = File(context.filesDir, FILE)
@@ -32,7 +45,7 @@ object AppLog {
                     // Keep only the newest half.
                     file.writeText(file.readText().takeLast((MAX_BYTES / 2).toInt()))
                 }
-                file.appendText(format.format(Date()) + " [" + tag + "] " + message + "\n")
+                file.appendText(line)
             }
         }
     }
