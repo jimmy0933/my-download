@@ -115,7 +115,8 @@ internal object NativePlayerMath {
  * left/right 30% = -/+10s, horizontal drag = scrub, vertical swipe = previous/next clip,
  * two fingers = zoom/pan, double tap while zoomed = reset. Controls hide after 3s.
  */
-@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NativeXPlayer(
     stream: NativeXStream,
@@ -416,7 +417,7 @@ fun NativeXPlayer(
 }
 
 /** My Player's thin timeline: a 4dp line with a large transparent touch target. */
-@OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight: Dp) {
     val played = PlayerAccent
