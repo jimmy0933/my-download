@@ -2710,7 +2710,10 @@ fun MultiTabBrowser(
     }
 
     // Trial native player: viewer tab id -> (page url, stream) and pages switched back to web.
-    val nativeStreams = remember(context) { mutableStateMapOf<String, Pair<String, NativeXStream>>() }
+    val nativeStreams = remember(context) { mutableStateMapOf<String, NativeEntry>() }
+    // Like / bookmark state of the clip on screen (null = button not found).
+    val nativeLiked = remember(context) { mutableStateMapOf<String, Boolean?>() }
+    val nativeBookmarked = remember(context) { mutableStateMapOf<String, Boolean?>() }
     val nativeHidden = remember(context) { mutableStateMapOf<String, String>() }
 
     // Popup windows (e.g. X's third-party login) and the tab that opened them.
@@ -2910,6 +2913,86 @@ fun MultiTabBrowser(
         ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 捲動=" + raw) }
     }
 
+    /** A real finger-like tap on the WebView at view-pixel coordinates. */
+    fun tapWebView(web: WebView, x: Float, y: Float) {
+        val down = android.os.SystemClock.uptimeMillis()
+        val press = android.view.MotionEvent.obtain(
+            down, down, android.view.MotionEvent.ACTION_DOWN, x, y, 0
+        )
+        web.dispatchTouchEvent(press)
+        press.recycle()
+        web.postDelayed({
+            val up = android.os.SystemClock.uptimeMillis()
+            val release = android.view.MotionEvent.obtain(
+                down, up, android.view.MotionEvent.ACTION_UP, x, y, 0
+            )
+            web.dispatchTouchEvent(release)
+            release.recycle()
+        }, 70L)
+    }
+
+    /** Like / bookmark buttons of the clip on screen in the (hidden) X page. */
+    val nativeActionScript = """
+(function(){
+  function pick(re){var best=null;document.querySelectorAll('button,[role="button"]').forEach(function(b){
+    if(best)return;var l=(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('data-testid')||'');
+    if(!re.test(l))return;var r=b.getBoundingClientRect();
+    if(r.width<8||r.height<8||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)return;
+    best={b:b,r:r};});return best;}
+  function st(p,on){if(!p)return null;var l=(p.b.getAttribute('aria-label')||'')+' '+(p.b.getAttribute('data-testid')||'');
+    return {x:p.r.left+p.r.width/2,y:p.r.top+p.r.height/2,on:on.test(l)};}
+  var lk=pick(/喜歡|(^|\s)(un)?like/i),bm=pick(/書籤|bookmark/i);
+  return JSON.stringify({like:st(lk,/已喜歡|unlike|liked/i),bm:st(bm,/已加入書籤|移除書籤|removeBookmark|bookmarked/i),
+    dpr:window.devicePixelRatio||1});
+})()
+""".trimIndent()
+
+    fun refreshNativeActions(tab: TabViewState, web: WebView, delayMs: Long = 0L,
+                             onDone: ((JSONObject?) -> Unit)? = null) {
+        host.postDelayed({
+            if (webViews[tab.id] !== web) return@postDelayed
+            web.evaluateJavascript(nativeActionScript) { raw ->
+                val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
+                nativeLiked[tab.id] = json?.optJSONObject("like")?.optBoolean("on")
+                nativeBookmarked[tab.id] = json?.optJSONObject("bm")?.optBoolean("on")
+                onDone?.invoke(json)
+            }
+        }, delayMs)
+    }
+
+    /** Taps X's own Like ("like") or Bookmark ("bm") button with a real touch. */
+    fun tapNativeAction(tab: TabViewState, which: String) {
+        val web = webViews[tab.id] ?: return
+        refreshNativeActions(tab, web) { json ->
+            val button = json?.optJSONObject(which)
+            if (button == null) {
+                Toast.makeText(context, "找不到 X 的" + (if (which == "like") "喜歡" else "書籤") +
+                    "按鈕，請點地球鈕切回網頁操作", Toast.LENGTH_SHORT).show()
+                return@refreshNativeActions
+            }
+            val dpr = json.optDouble("dpr", 1.0)
+            tapWebView(web, (button.optDouble("x") * dpr).toFloat(), (button.optDouble("y") * dpr).toFloat())
+            AppLog.log("原生播放", "按 " + which + " 原本=" + button.optBoolean("on"))
+            refreshNativeActions(tab, web, 900L)
+        }
+    }
+
+    /** After a swipe: look for the new clip's stream every 300ms instead of every tick. */
+    fun pollNativeStream(tab: TabViewState, fromUrl: String = tab.url, attempt: Int = 0) {
+        if (attempt > 30) return
+        host.postDelayed({
+            val web = webViews[tab.id] ?: return@postDelayed
+            if (tabs.none { it.id == tab.id }) return@postDelayed
+            // Still on the old clip's page: X has not moved yet, keep waiting.
+            if (tab.url != fromUrl) {
+                if (!tab.url.contains("/mediaviewer", true)) return@postDelayed
+                if (nativeStreams[tab.id]?.pageUrl == tab.url) return@postDelayed
+                resolveNativeStream(tab, web)
+            }
+            pollNativeStream(tab, fromUrl, attempt + 1)
+        }, if (attempt == 0) 350L else 300L)
+    }
+
     /**
      * Native player: find the stream X's page player requested for the clip on screen
      * (same media-ID matching as downloads). Master playlist first (it carries audio),
@@ -2920,6 +3003,11 @@ fun MultiTabBrowser(
         web.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { raw ->
             val mediaId = BrowserVideoDiscovery.decode(raw).videos.singleOrNull()?.mediaId.orEmpty()
             if (mediaId.isBlank() || tab.url != pageUrl) return@evaluateJavascript
+            // Right after a swipe the previous clip can still be the "active" one in the DOM:
+            // never re-play it for the new page.
+            val previous = nativeStreams[tab.id]
+            if (previous != null && previous.pageUrl != pageUrl && previous.mediaId == mediaId)
+                return@evaluateJavascript
             web.evaluateJavascript(BrowserVideoDiscovery.RESOURCE_SCAN_SCRIPT) { res ->
                 if (tab.url != pageUrl || webViews[tab.id] !== web) return@evaluateJavascript
                 val urls = (tab.mediaSources + BrowserVideoDiscovery.decodeResourceList(res))
@@ -2944,7 +3032,8 @@ fun MultiTabBrowser(
                     variant != null && audio != null -> NativeXStream(variant, audio)
                     else -> null
                 } ?: return@evaluateJavascript
-                nativeStreams[tab.id] = pageUrl to stream
+                nativeStreams[tab.id] = NativeEntry(pageUrl, stream, mediaId)
+                refreshNativeActions(tab, web, 400L)
                 AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size)
                 val external = DownloadSettings.streamPlayer(context)
                 if (external != VideoPlayerApps.BUILT_IN && stream.audio == null) {
@@ -2970,24 +3059,6 @@ fun MultiTabBrowser(
         if (parent != null) selectTab(parent)
         closeTab(id)
         return true
-    }
-
-    /** A real finger-like tap on the WebView at view-pixel coordinates. */
-    fun tapWebView(web: WebView, x: Float, y: Float) {
-        val down = android.os.SystemClock.uptimeMillis()
-        val press = android.view.MotionEvent.obtain(
-            down, down, android.view.MotionEvent.ACTION_DOWN, x, y, 0
-        )
-        web.dispatchTouchEvent(press)
-        press.recycle()
-        web.postDelayed({
-            val up = android.os.SystemClock.uptimeMillis()
-            val release = android.view.MotionEvent.obtain(
-                down, up, android.view.MotionEvent.ACTION_UP, x, y, 0
-            )
-            web.dispatchTouchEvent(release)
-            release.recycle()
-        }, 70L)
     }
 
     /**
@@ -3757,10 +3828,14 @@ fun MultiTabBrowser(
                     if (currentXOptions.useNativePlayer && selected.parentTabId != null &&
                         selected.url.contains("/mediaviewer", ignoreCase = true) &&
                         nativeHidden[selected.id] != selected.url) {
-                        if (nativeStreams[selected.id]?.first != selected.url) {
+                        if (nativeStreams[selected.id]?.pageUrl != selected.url) {
                             resolveNativeStream(selected, browser)
-                        } else {
-                            // The page stays loaded underneath; keep its own player silent.
+                        } else if (heavyTick) {
+                            refreshNativeActions(selected, browser)
+                        }
+                        // The page stays loaded underneath (also while switching clips);
+                        // keep its own player silent.
+                        if (nativeStreams[selected.id] != null) {
                             browser.evaluateJavascript(
                                 "document.querySelectorAll('video').forEach(function(v){" +
                                     "v.muted=true;if(!v.paused){try{v.pause()}catch(e){}}})",
@@ -3946,17 +4021,25 @@ fun MultiTabBrowser(
             AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
             val nativeEntry = nativeStreams[selected.id]
             if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null &&
-                nativeEntry != null && nativeEntry.first == selected.url &&
+                nativeEntry != null && selected.url.contains("/mediaviewer", ignoreCase = true) &&
                 nativeHidden[selected.id] != selected.url) {
                 val nativeTab = selected
+                // While switching, the previous clip stays on screen (paused) until the next
+                // one is ready, instead of flashing X's page.
                 NativeXPlayer(
-                    stream = nativeEntry.second,
+                    stream = nativeEntry.stream,
+                    loading = nativeEntry.pageUrl != selected.url,
+                    liked = nativeLiked[selected.id],
+                    bookmarked = nativeBookmarked[selected.id],
+                    onLike = { tapNativeAction(nativeTab, "like") },
+                    onBookmark = { tapNativeAction(nativeTab, "bm") },
                     userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
                     modifier = Modifier.fillMaxSize(),
                     onSwipe = { dir ->
                         val parentUrl = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url.orEmpty()
                         if (isOrderedListUrl(parentUrl)) stepListVideo(nativeTab, dir)
                         else stepXFeed(nativeTab, dir)
+                        pollNativeStream(nativeTab)
                     },
                     onShowWeb = { nativeHidden[nativeTab.id] = nativeTab.url },
                     onFailed = {
