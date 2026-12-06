@@ -341,3 +341,4 @@
 - 內建播放器左下顯示作者頭像（`nativeActionScript` 回傳 `av:{h,src}`，以無函式庫的 `RemoteAvatar` 下載顯示）。點頭像 → 在底下網頁點作者連結（SPA）→ 網址變作者主頁時原生覆蓋層讓出（`onProfile`），可正常瀏覽；返回走 `clipBeforeProfile` 重新載入原影片，內建播放器接手。
 - 返回堆疊（`TabViewState.returnStack`，取代 `clipBeforeProfile`）：影片→作者主頁時推入該影片；作者主頁→其影片時推入主頁。返回時依序 loadUrl 退回（3 秒內不再推入），堆疊空了才關閉檢視分頁回清單。log「回到上一頁」。
 - 不播舊片：`NativeXPlayer` 的開播 effect 以 `(stream, loading)` 為鍵，`loading`（目前頁尚未找到來源）時只暫停、不開始播放；否則從作者主頁進影片或返回時會先播一小段上一支。
+- 無法播放的卡片（廣告、只有圖片）：換片後首頁約 2.7 秒、清單約 5 秒仍找不到來源，就往同方向自動跳過，最多連跳 3 張。log「這張沒有可播影片，自動跳過」。
