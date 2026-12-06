@@ -2709,6 +2709,10 @@ fun MultiTabBrowser(
         }
     }
 
+    // Trial native player: viewer tab id -> (page url, stream) and pages switched back to web.
+    val nativeStreams = remember(context) { mutableStateMapOf<String, Pair<String, NativeXStream>>() }
+    val nativeHidden = remember(context) { mutableStateMapOf<String, String>() }
+
     // Popup windows (e.g. X's third-party login) and the tab that opened them.
     val popupParents = remember(context) { HashMap<String, String>() }
 
@@ -2854,7 +2858,9 @@ fun MultiTabBrowser(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastListStep[0] < 900L) return
         val parent = tab.parentTabId?.let { id -> tabs.firstOrNull { it.id == id } } ?: return
-        if (!isOrderedListUrl(parent.url)) return
+        val homeParent = runCatching { java.net.URI(parent.url).path.orEmpty() }
+            .getOrDefault("").trimEnd('/') == "/home"
+        if (!isOrderedListUrl(parent.url) && !(currentXOptions.useNativePlayer && homeParent)) return
         val parentWeb = webViews[parent.id]
         val viewerWeb = webViews[tab.id] ?: return
         val cur = Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1) ?: return
@@ -2882,6 +2888,46 @@ fun MultiTabBrowser(
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
             viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
             viewerNoVideoFallback(tab, viewerWeb, id)
+        }
+    }
+
+    /**
+     * Native player: find the stream X's page player requested for the clip on screen
+     * (same media-ID matching as downloads). Master playlist first (it carries audio),
+     * else the best MP4, else the best video variant plus the audio playlist.
+     */
+    fun resolveNativeStream(tab: TabViewState, web: WebView) {
+        val pageUrl = tab.url
+        web.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { raw ->
+            val mediaId = BrowserVideoDiscovery.decode(raw).videos.singleOrNull()?.mediaId.orEmpty()
+            if (mediaId.isBlank() || tab.url != pageUrl) return@evaluateJavascript
+            web.evaluateJavascript(BrowserVideoDiscovery.RESOURCE_SCAN_SCRIPT) { res ->
+                if (tab.url != pageUrl || webViews[tab.id] !== web) return@evaluateJavascript
+                val urls = (tab.mediaSources + BrowserVideoDiscovery.decodeResourceList(res))
+                    .filter { BrowserVideoDiscovery.kind(it) != null &&
+                        MediaCandidateResolver.mediaId(it) == mediaId }
+                    .distinct()
+                fun pixels(u: String): Int = Regex("(\\d{2,4})[x×](\\d{2,4})")
+                    .find(MediaCandidateResolver.resolution(u) ?: "")
+                    ?.let { it.groupValues[1].toInt() * it.groupValues[2].toInt() } ?: 0
+                val hls = urls.filter { BrowserVideoDiscovery.kind(it) == "hls" }
+                val master = hls.firstOrNull {
+                    !it.contains("/avc1/", true) && !it.contains("/mp4a/", true) &&
+                        !it.contains("/hevc/", true)
+                }
+                val mp4 = urls.filter { BrowserVideoDiscovery.kind(it) == "mp4" }
+                    .maxByOrNull { pixels(it) }
+                val variant = hls.filter { it.contains("/avc1/", true) }.maxByOrNull { pixels(it) }
+                val audio = hls.firstOrNull { it.contains("/mp4a/", true) }
+                val stream = when {
+                    master != null -> NativeXStream(master)
+                    mp4 != null -> NativeXStream(mp4)
+                    variant != null && audio != null -> NativeXStream(variant, audio)
+                    else -> null
+                } ?: return@evaluateJavascript
+                nativeStreams[tab.id] = pageUrl to stream
+                AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size)
+            }
         }
     }
 
@@ -3676,6 +3722,20 @@ fun MultiTabBrowser(
                             ?.let { isOrderedListUrl(it.url) } == true) {
                         browser.evaluateJavascript(X_LIST_SWIPE_SCRIPT, null)
                     }
+                    if (currentXOptions.useNativePlayer && selected.parentTabId != null &&
+                        selected.url.contains("/mediaviewer", ignoreCase = true) &&
+                        nativeHidden[selected.id] != selected.url) {
+                        if (nativeStreams[selected.id]?.first != selected.url) {
+                            resolveNativeStream(selected, browser)
+                        } else {
+                            // The page stays loaded underneath; keep its own player silent.
+                            browser.evaluateJavascript(
+                                "document.querySelectorAll('video').forEach(function(v){" +
+                                    "v.muted=true;if(!v.paused){try{v.pause()}catch(e){}}})",
+                                null
+                            )
+                        }
+                    }
                     // Diagnostics only: every ~15s is plenty (it walks computed styles).
                     if (tick % 15 == 1 && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
                         browser.evaluateJavascript(X_LAYOUT_DIAG_SCRIPT) { raw ->
@@ -3852,6 +3912,23 @@ fun MultiTabBrowser(
             }
         ) {
             AndroidView(factory = { host }, modifier = Modifier.fillMaxSize())
+            val nativeEntry = nativeStreams[selected.id]
+            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null &&
+                nativeEntry != null && nativeEntry.first == selected.url &&
+                nativeHidden[selected.id] != selected.url) {
+                val nativeTab = selected
+                NativeXPlayer(
+                    stream = nativeEntry.second,
+                    userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
+                    modifier = Modifier.fillMaxSize(),
+                    onSwipe = { dir -> stepListVideo(nativeTab, dir) },
+                    onShowWeb = { nativeHidden[nativeTab.id] = nativeTab.url },
+                    onFailed = {
+                        nativeHidden[nativeTab.id] = nativeTab.url
+                        Toast.makeText(context, "原生播放失敗，已切回網頁播放", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
             if (selected.url == BrowserAddress.BLANK_TAB) {
                 Column(
                     Modifier.fillMaxSize().background(BrowserNavy)

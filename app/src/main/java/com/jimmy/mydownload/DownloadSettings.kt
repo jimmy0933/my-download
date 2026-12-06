@@ -32,7 +32,9 @@ data class XDisplayOptions(
     val hideNativeXVideoProgress: Boolean = false,
     val showCustomXVideoProgress: Boolean = false,
     val hideViewerAuthorShortcut: Boolean = false,
-    val customXProgressAutoHideSeconds: Int = 0
+    val customXProgressAutoHideSeconds: Int = 0,
+    /** Trial: play viewer clips with the phone's own player instead of X's page player. */
+    val useNativePlayer: Boolean = false
 )
 
 /**
@@ -57,6 +59,7 @@ object DownloadSettings {
     private const val AUTO_REPAIR = "auto_repair_mp4"
     private const val VIDEO_PLAYER = "preferred_video_player"
     private const val X_HIDE_REPLY = "x_hide_reply"
+    private const val X_USE_NATIVE_PLAYER = "x_use_native_player"
     private const val X_HIDE_REPOST = "x_hide_repost"
     private const val X_HIDE_VIEWS = "x_hide_views"
     private const val X_HIDE_SHARE = "x_hide_share"
@@ -189,7 +192,8 @@ object DownloadSettings {
             hideNativeXVideoProgress = prefs.getBoolean(X_HIDE_NATIVE_VIDEO_PROGRESS, true),
             showCustomXVideoProgress = prefs.getBoolean(X_SHOW_CUSTOM_VIDEO_PROGRESS, true),
             hideViewerAuthorShortcut = prefs.getBoolean(X_HIDE_VIEWER_AUTHOR_SHORTCUT, false),
-            customXProgressAutoHideSeconds = prefs.getInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, 0).coerceIn(0, 30)
+            customXProgressAutoHideSeconds = prefs.getInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, 0).coerceIn(0, 30),
+            useNativePlayer = prefs.getBoolean(X_USE_NATIVE_PLAYER, false)
         )
     }
 
@@ -220,6 +224,7 @@ object DownloadSettings {
             .putBoolean(X_SHOW_CUSTOM_VIDEO_PROGRESS, options.showCustomXVideoProgress)
             .putBoolean(X_HIDE_VIEWER_AUTHOR_SHORTCUT, options.hideViewerAuthorShortcut)
             .putInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, options.customXProgressAutoHideSeconds.coerceIn(0, 30))
+            .putBoolean(X_USE_NATIVE_PLAYER, options.useNativePlayer)
             .apply()
     }
 
