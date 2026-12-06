@@ -2977,22 +2977,6 @@ fun MultiTabBrowser(
         }
     }
 
-    /** After a swipe: look for the new clip's stream every 300ms instead of every tick. */
-    fun pollNativeStream(tab: TabViewState, fromUrl: String = tab.url, attempt: Int = 0) {
-        if (attempt > 30) return
-        host.postDelayed({
-            val web = webViews[tab.id] ?: return@postDelayed
-            if (tabs.none { it.id == tab.id }) return@postDelayed
-            // Still on the old clip's page: X has not moved yet, keep waiting.
-            if (tab.url != fromUrl) {
-                if (!tab.url.contains("/mediaviewer", true)) return@postDelayed
-                if (nativeStreams[tab.id]?.pageUrl == tab.url) return@postDelayed
-                resolveNativeStream(tab, web)
-            }
-            pollNativeStream(tab, fromUrl, attempt + 1)
-        }, if (attempt == 0) 350L else 300L)
-    }
-
     /**
      * Native player: find the stream X's page player requested for the clip on screen
      * (same media-ID matching as downloads). Master playlist first (it carries audio),
@@ -3050,6 +3034,22 @@ fun MultiTabBrowser(
                 }
             }
         }
+    }
+
+    /** After a swipe: look for the new clip's stream every 300ms instead of every tick. */
+    fun pollNativeStream(tab: TabViewState, fromUrl: String = tab.url, attempt: Int = 0) {
+        if (attempt > 30) return
+        host.postDelayed({
+            val web = webViews[tab.id] ?: return@postDelayed
+            if (tabs.none { it.id == tab.id }) return@postDelayed
+            // Still on the old clip's page: X has not moved yet, keep waiting.
+            if (tab.url != fromUrl) {
+                if (!tab.url.contains("/mediaviewer", true)) return@postDelayed
+                if (nativeStreams[tab.id]?.pageUrl == tab.url) return@postDelayed
+                resolveNativeStream(tab, web)
+            }
+            pollNativeStream(tab, fromUrl, attempt + 1)
+        }, if (attempt == 0) 350L else 300L)
     }
 
     /** Close a login/popup tab and return to the page that opened it. */
