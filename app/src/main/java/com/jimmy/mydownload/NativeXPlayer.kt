@@ -226,7 +226,13 @@ fun NativeXPlayer(
         showControls()
     }
 
-    LaunchedEffect(stream) {
+    // While the next clip is still being found, never (re)start the previous clip's stream:
+    // returning from a profile used to play a bit of the OLD clip first.
+    LaunchedEffect(stream, loading) {
+        if (loading) {
+            player.pause()
+            return@LaunchedEffect
+        }
         val http = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(
