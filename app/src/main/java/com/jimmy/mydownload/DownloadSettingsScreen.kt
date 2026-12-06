@@ -76,6 +76,9 @@ fun DownloadSettingsScreen(
     var repairResult by remember { mutableStateOf("") }
     var preferredPlayer by remember { mutableStateOf(DownloadSettings.videoPlayer(context)) }
     var playerMenuExpanded by remember { mutableStateOf(false) }
+    var streamPlayer by remember { mutableStateOf(DownloadSettings.streamPlayer(context)) }
+    var streamMenuExpanded by remember { mutableStateOf(false) }
+    val streamPlayers = remember(context) { VideoPlayerApps.streamOptions(context) }
     val installedPlayers = remember(context) { VideoPlayerApps.options(context) }
     val clipboard = LocalClipboardManager.current
     var showLog by remember { mutableStateOf(false) }
@@ -397,6 +400,39 @@ fun DownloadSettingsScreen(
                     hidden = xDisplayOptions.useNativePlayer,
                     onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(useNativePlayer = it)) }
                 )
+                Text("用哪個播放器", fontWeight = FontWeight.Medium)
+                Box {
+                    OutlinedButton(
+                        onClick = { streamMenuExpanded = true },
+                        enabled = xDisplayOptions.useNativePlayer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(VideoPlayerApps.streamLabel(context, streamPlayer),
+                            modifier = Modifier.weight(1f), maxLines = 1)
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = streamMenuExpanded,
+                        onDismissRequest = { streamMenuExpanded = false }
+                    ) {
+                        streamPlayers.forEach { player ->
+                            DropdownMenuItem(
+                                text = { Text(player.title) },
+                                onClick = {
+                                    streamPlayer = player.id
+                                    DownloadSettings.setStreamPlayer(context, player.id)
+                                    streamMenuExpanded = false
+                                    notice = "已儲存：" + player.title
+                                },
+                                leadingIcon = {
+                                    RadioButton(selected = streamPlayer == player.id, onClick = null)
+                                }
+                            )
+                        }
+                    }
+                }
+                Text("外部播放器（例如 VLC、MX Player）只播單一支影片，不能上下滑換片；看完按返回回到 App。",
+                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = Color(0xFF304458))
                 Text("X 播放進度條", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)

@@ -49,6 +49,71 @@ object VideoPlayerApps {
         options(context).firstOrNull { it.id == id }?.title
             ?: "原播放器未安裝，請重新選擇"
 
+    /** Built-in (Media3) player for X clips in native mode. */
+    const val BUILT_IN = ""
+
+    /** Apps that accept an https video / HLS stream (VLC, MX Player, MPV, ...). */
+    fun streamPlayers(context: Context): List<VideoPlayerOption> {
+        val manager = context.packageManager
+        val probes = listOf(
+            "https://video.twimg.com/probe/a.m3u8" to "application/x-mpegURL",
+            "https://video.twimg.com/probe/a.m3u8" to "application/vnd.apple.mpegurl",
+            "https://video.twimg.com/probe/a.mp4" to "video/mp4",
+            "https://video.twimg.com/probe/a.mp4" to "video/*"
+        )
+        return probes.flatMap { (url, mime) ->
+            manager.queryIntentActivities(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(url), mime)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                },
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+        }.filter { info ->
+            info.activityInfo?.exported == true &&
+                info.activityInfo.packageName != context.packageName
+        }.distinctBy { it.activityInfo.packageName }
+            .map { info ->
+                VideoPlayerOption(
+                    info.activityInfo.packageName,
+                    info.loadLabel(manager)?.toString()?.takeIf(String::isNotBlank)
+                        ?: info.activityInfo.packageName
+                )
+            }.sortedBy { it.title.lowercase() }
+    }
+
+    fun streamOptions(context: Context): List<VideoPlayerOption> =
+        listOf(
+            VideoPlayerOption(BUILT_IN, "App 內建播放器（可上下滑換片）"),
+            VideoPlayerOption(ASK_EVERY_TIME, "每次詢問使用哪個播放器")
+        ) + streamPlayers(context)
+
+    fun streamLabel(context: Context, id: String): String =
+        streamOptions(context).firstOrNull { it.id == id }?.title
+            ?: "原播放器未安裝，請重新選擇"
+
+    /** Opens a live X stream URL in another app. Throws if the chosen app cannot. */
+    fun openStream(context: Context, url: String, id: String) {
+        val mime = if (url.substringBefore('?').endsWith(".m3u8", true))
+            "application/x-mpegURL" else "video/mp4"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(url), mime)
+            putExtra("title", "X 影片")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (id == ASK_EVERY_TIME) {
+            context.startActivity(Intent.createChooser(intent, "選擇影片播放器")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        intent.setPackage(id)
+        if (context.packageManager.queryIntentActivities(
+                intent, PackageManager.MATCH_DEFAULT_ONLY).isEmpty()) {
+            throw IllegalStateException("選擇的播放器無法開啟串流影片，請到設定更換。")
+        }
+        context.startActivity(intent)
+    }
+
     fun open(context: Context, videoUri: Uri, mime: String) {
         val selected = DownloadSettings.videoPlayer(context)
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {

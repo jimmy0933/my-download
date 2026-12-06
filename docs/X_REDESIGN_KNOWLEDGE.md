@@ -317,3 +317,4 @@
 - 來源：`resolveNativeStream` 以下載同一套「目前影片 media ID ↔ 已捕捉網址」配對；優先 master m3u8（含音訊），其次 MP4，再其次 avc1 變體 + mp4a 音訊（MergingMediaSource）。
 - 手勢：單擊顯示控制列；雙擊左/右 ±10 秒、中間暫停/播放；上下滑：書籤/喜歡依清單順序（`stepListVideo`），首頁捲動 X 播放頁到上/下一張卡片＝X 推薦（`stepXFeed`）。右上角地球鈕切回網頁；播放錯誤自動切回網頁並提示。
 - 日誌標籤「原生播放」。Media3 1.4.1。
+- 設定「用哪個播放器」：App 內建（預設，可上下滑）、每次詢問、或已安裝且能開 https 串流的 App（VLC、MX Player…；Manifest `<queries>` 需含 https + video/* 與 m3u8 MIME）。外部播放器以 ACTION_VIEW 開 master m3u8／MP4，只播單支；需分離音訊（變體+音訊）的情況仍用內建播放器。

@@ -158,6 +158,17 @@ object DownloadSettings {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getString(VIDEO_PLAYER, VideoPlayerApps.SYSTEM).orEmpty()
 
+    /** X clips opened from a list (native mode): "" = the app's built-in player. */
+    fun streamPlayer(context: Context): String =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getString("x_stream_player", VideoPlayerApps.BUILT_IN).orEmpty()
+
+    fun setStreamPlayer(context: Context, id: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString("x_stream_player", id)
+            .apply()
+    }
+
     fun setVideoPlayer(context: Context, id: String) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString(VIDEO_PLAYER, id)

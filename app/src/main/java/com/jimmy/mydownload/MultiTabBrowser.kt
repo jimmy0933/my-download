@@ -2946,6 +2946,19 @@ fun MultiTabBrowser(
                 } ?: return@evaluateJavascript
                 nativeStreams[tab.id] = pageUrl to stream
                 AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size)
+                val external = DownloadSettings.streamPlayer(context)
+                if (external != VideoPlayerApps.BUILT_IN && stream.audio == null) {
+                    // Another app plays this clip once; the tab shows X's page meanwhile.
+                    nativeHidden[tab.id] = pageUrl
+                    runCatching { VideoPlayerApps.openStream(context, stream.video, external) }
+                        .onSuccess { AppLog.log("原生播放", "交給外部播放器 " + external) }
+                        .onFailure { e ->
+                            nativeHidden.remove(tab.id)
+                            AppLog.log("原生播放", "外部播放器失敗 " + (e.message ?: ""))
+                            Toast.makeText(context, e.message ?: "外部播放器無法開啟，改用內建播放器",
+                                Toast.LENGTH_SHORT).show()
+                        }
+                }
             }
         }
     }

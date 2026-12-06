@@ -11,6 +11,22 @@
             <category android:name="android.intent.category.DEFAULT"/>
             <data android:mimeType="video/*" android:scheme="content"/>
         </intent>
+        <!-- Players that accept a live https stream (HLS / MP4) for X clips. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.DEFAULT"/>
+            <data android:mimeType="video/*" android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.DEFAULT"/>
+            <data android:mimeType="application/x-mpegURL" android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <category android:name="android.intent.category.DEFAULT"/>
+            <data android:mimeType="application/vnd.apple.mpegurl" android:scheme="https"/>
+        </intent>
     </queries>
     <application
         android:label="@string/app_name"
