@@ -228,6 +228,9 @@ private class TabViewState(record: BrowserTabRecord) {
     /** Set on a tab opened from an X list: closing it returns to that live list tab. */
     var parentTabId: String? = null
     var autoEnterStarted: Boolean = false
+    /** X viewer (stacked cards) scroll offset, restored when the WebView is re-attached. */
+    var viewerScrollTop: Int = -1
+    var viewerRestoreUntil: Long = 0L
     /** The clip this viewer tab was showing before it went to an author's profile. */
     var clipBeforeProfile: String? = null
     val mediaSources = mutableStateListOf<String>()
@@ -1775,6 +1778,21 @@ private val X_VIEW_IN_TAB_SCRIPT = """
   },{capture:true});
 })()
 """.trimIndent()
+
+/** The X viewer's scroll container: the scrollable ancestor of the most visible video. */
+private const val X_VIEWER_SCROLLER_JS =
+    "(function(){var best=null,score=-1;document.querySelectorAll('video').forEach(function(v){" +
+        "var r=v.getBoundingClientRect();var vis=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(0,r.top));" +
+        "if(vis>score){score=vis;best=v;}});var el=best;while(el&&el!==document.body){" +
+        "var cs=getComputedStyle(el);if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+10)break;" +
+        "el=el.parentElement;}return (el&&el!==document.body)?el:(document.scrollingElement||document.documentElement);})()"
+
+private const val X_VIEWER_SCROLL_GET_JS =
+    "(function(){var sc=" + X_VIEWER_SCROLLER_JS + ";return Math.round(sc.scrollTop);})()"
+
+private fun xViewerScrollSetJs(top: Int): String =
+    "(function(){var sc=" + X_VIEWER_SCROLLER_JS + ";if(Math.abs(sc.scrollTop-" + top + ")>40){" +
+        "sc.scrollTop=" + top + ";return 'set:'+Math.round(sc.scrollTop);}return 'ok';})()"
 
 /**
  * Viewer tabs opened from the Likes / Bookmarks lists: an up/down swipe must not scroll
@@ -3720,6 +3738,25 @@ fun MultiTabBrowser(
             }
             active.resumeTimers()
             active.onResume()
+            // Leaving the browser (download picker, manager, settings) detaches the WebView;
+            // on re-attach X's stacked viewer is clamped back to its FIRST card, so swipes
+            // replayed old clips. Put it back where it was.
+            val restoreTab = selected
+            val savedTop = restoreTab.viewerScrollTop
+            if (restoreTab.parentTabId != null && savedTop > 0 &&
+                restoreTab.url.contains("/mediaviewer", ignoreCase = true)) {
+                restoreTab.viewerRestoreUntil = System.currentTimeMillis() + 3500L
+                for (delayMs in longArrayOf(300L, 900L, 1800L)) {
+                    active.postDelayed({
+                        if (webViews[restoreTab.id] !== active) return@postDelayed
+                        active.evaluateJavascript(xViewerScrollSetJs(savedTop)) { r ->
+                            if (r != null && r.contains("set")) {
+                                AppLog.log("返回", "還原播放頁位置 " + savedTop + " → " + r)
+                            }
+                        }
+                    }, delayMs)
+                }
+            }
             // Only four expensive WebView instances remain resident. Old tabs
             // persist URL/title and reload lazily when opened again.
             while (webViews.size > 4) {
@@ -3824,6 +3861,17 @@ fun MultiTabBrowser(
                         tabs.firstOrNull { it.id == selected.parentTabId }
                             ?.let { isOrderedListUrl(it.url) } == true) {
                         browser.evaluateJavascript(X_LIST_SWIPE_SCRIPT, null)
+                    }
+                    if (selected.parentTabId != null &&
+                        selected.url.contains("/mediaviewer", ignoreCase = true) &&
+                        System.currentTimeMillis() > selected.viewerRestoreUntil) {
+                        val recordTab = selected
+                        browser.evaluateJavascript(X_VIEWER_SCROLL_GET_JS) { raw ->
+                            raw?.trim('"')?.toIntOrNull()?.let { top ->
+                                if (System.currentTimeMillis() > recordTab.viewerRestoreUntil)
+                                    recordTab.viewerScrollTop = top
+                            }
+                        }
                     }
                     if (currentXOptions.useNativePlayer && selected.parentTabId != null &&
                         selected.url.contains("/mediaviewer", ignoreCase = true) &&
