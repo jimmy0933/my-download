@@ -2858,9 +2858,7 @@ fun MultiTabBrowser(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastListStep[0] < 900L) return
         val parent = tab.parentTabId?.let { id -> tabs.firstOrNull { it.id == id } } ?: return
-        val homeParent = runCatching { java.net.URI(parent.url).path.orEmpty() }
-            .getOrDefault("").trimEnd('/') == "/home"
-        if (!isOrderedListUrl(parent.url) && !(currentXOptions.useNativePlayer && homeParent)) return
+        if (!isOrderedListUrl(parent.url)) return
         val parentWeb = webViews[parent.id]
         val viewerWeb = webViews[tab.id] ?: return
         val cur = Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1) ?: return
@@ -2889,6 +2887,27 @@ fun MultiTabBrowser(
             viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
             viewerNoVideoFallback(tab, viewerWeb, id)
         }
+    }
+
+    /**
+     * Native player opened from Home: an up/down swipe follows X's own recommendations,
+     * i.e. scrolls X's viewer underneath by one card; the URL change then makes the
+     * native player pick up that clip.
+     */
+    fun stepXFeed(tab: TabViewState, dir: Int) {
+        val web = webViews[tab.id] ?: return
+        web.evaluateJavascript(
+            "(function(d){var best=null,score=-1;" +
+                "document.querySelectorAll('video').forEach(function(v){var r=v.getBoundingClientRect();" +
+                "var vis=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(0,r.top));" +
+                "if(vis>score){score=vis;best=v;}});" +
+                "var el=best;while(el&&el!==document.body){var cs=getComputedStyle(el);" +
+                "if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+10)break;" +
+                "el=el.parentElement;}" +
+                "var sc=(el&&el!==document.body)?el:(document.scrollingElement||document.documentElement);" +
+                "sc.scrollBy({top:d*sc.clientHeight,behavior:'smooth'});" +
+                "return sc.tagName;})(" + dir + ")"
+        ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 捲動=" + raw) }
     }
 
     /**
@@ -3921,7 +3940,11 @@ fun MultiTabBrowser(
                     stream = nativeEntry.second,
                     userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
                     modifier = Modifier.fillMaxSize(),
-                    onSwipe = { dir -> stepListVideo(nativeTab, dir) },
+                    onSwipe = { dir ->
+                        val parentUrl = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url.orEmpty()
+                        if (isOrderedListUrl(parentUrl)) stepListVideo(nativeTab, dir)
+                        else stepXFeed(nativeTab, dir)
+                    },
                     onShowWeb = { nativeHidden[nativeTab.id] = nativeTab.url },
                     onFailed = {
                         nativeHidden[nativeTab.id] = nativeTab.url
