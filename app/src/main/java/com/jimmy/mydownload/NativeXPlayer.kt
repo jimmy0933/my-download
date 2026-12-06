@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -196,6 +198,7 @@ fun NativeXPlayer(
     var translation by remember(stream) { mutableStateOf(Offset.Zero) }
     var currentMs by remember(stream) { mutableLongStateOf(0L) }
     var durationMs by remember(stream) { mutableLongStateOf(0L) }
+    var playing by remember { mutableStateOf(true) }
     var controlsVisible by remember(stream) { mutableStateOf(true) }
     var interaction by remember(stream) { mutableIntStateOf(0) }
     var switchHint by remember { mutableStateOf<Int?>(null) }
@@ -261,6 +264,7 @@ fun NativeXPlayer(
         while (isActive) {
             currentMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L } ?: 0L
+            playing = player.playWhenReady
             delay(250)
         }
     }
@@ -486,17 +490,29 @@ fun NativeXPlayer(
                     Text(NativePlayerMath.durationLabel(durationMs), color = Color.White,
                         style = MaterialTheme.typography.labelSmall)
                 }
-                NativeTimeline(
-                    value = fraction,
-                    onChange = { target ->
-                        if (durationMs > 0) {
-                            currentMs = (target.coerceIn(0f, 1f) * durationMs).toLong()
-                            player.seekTo(currentMs)
-                            showControls()
-                        }
-                    },
-                    touchHeight = if (isLandscape) 64.dp else 80.dp
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Play / pause in front of the timeline (as in My Player's option).
+                    IconButton(onClick = { togglePlayback() }) {
+                        Icon(
+                            if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (playing) "暫停" else "播放",
+                            tint = Color.White
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        NativeTimeline(
+                            value = fraction,
+                            onChange = { target ->
+                                if (durationMs > 0) {
+                                    currentMs = (target.coerceIn(0f, 1f) * durationMs).toLong()
+                                    player.seekTo(currentMs)
+                                    showControls()
+                                }
+                            },
+                            touchHeight = if (isLandscape) 64.dp else 80.dp
+                        )
+                    }
+                }
             }
         }
     }
