@@ -2917,18 +2917,25 @@ fun MultiTabBrowser(
      */
     fun stepXFeed(tab: TabViewState, dir: Int) {
         val web = webViews[tab.id] ?: return
+        // X stacks one full-height card per clip. Align the NEXT/PREVIOUS card exactly with
+        // the top of the scroller (scrolling by the viewport height drifted a few pixels per
+        // card and sometimes landed between two clips).
         web.evaluateJavascript(
-            "(function(d){var best=null,score=-1;" +
-                "document.querySelectorAll('video').forEach(function(v){var r=v.getBoundingClientRect();" +
-                "var vis=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(0,r.top));" +
-                "if(vis>score){score=vis;best=v;}});" +
-                "var el=best;while(el&&el!==document.body){var cs=getComputedStyle(el);" +
-                "if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+10)break;" +
-                "el=el.parentElement;}" +
-                "var sc=(el&&el!==document.body)?el:(document.scrollingElement||document.documentElement);" +
-                "sc.scrollBy({top:d*sc.clientHeight,behavior:'smooth'});" +
-                "return sc.tagName;})(" + dir + ")"
-        ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 捲動=" + raw) }
+            "(function(d){var vids=Array.prototype.slice.call(document.querySelectorAll('video'));" +
+                "if(!vids.length)return 'novideo';" +
+                "var sc=" + X_VIEWER_SCROLLER_JS + ";var sr=sc.getBoundingClientRect();" +
+                "var top0=sc===document.scrollingElement||sc===document.documentElement?0:sr.top;" +
+                "var h=sc.clientHeight||innerHeight;" +
+                "function card(v){var el=v;while(el.parentElement&&el.parentElement!==sc&&" +
+                "el.offsetHeight<h*0.9)el=el.parentElement;return el;}" +
+                "var cards=[];vids.forEach(function(v){var c=card(v);if(cards.indexOf(c)<0)cards.push(c);});" +
+                "cards.sort(function(a,b){return a.getBoundingClientRect().top-b.getBoundingClientRect().top;});" +
+                "var cur=0,best=1e9;cards.forEach(function(c,i){var t=Math.abs(c.getBoundingClientRect().top-top0);" +
+                "if(t<best){best=t;cur=i;}});var target=cards[cur+d];" +
+                "if(!target){sc.scrollBy({top:d*h,behavior:'instant'});return 'more';}" +
+                "sc.scrollBy({top:target.getBoundingClientRect().top-top0,behavior:'instant'});" +
+                "return 'card '+(cur+d)+'/'+cards.length;})(" + dir + ")"
+        ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw) }
     }
 
     /** A real finger-like tap on the WebView at view-pixel coordinates. */
@@ -3031,7 +3038,11 @@ fun MultiTabBrowser(
                 val variant = avc.filter { pixels(it) in 1..2_100_000 }.maxByOrNull { pixels(it) }
                     ?: avc.minByOrNull { pixels(it).takeIf { p -> p > 0 } ?: Int.MAX_VALUE }
                 val audio = hls.firstOrNull { it.contains("/mp4a/", true) }
+                // Masters under /pl/s0/ (clips with subtitles) never show a picture in the
+                // player: go straight to the single-quality variant + audio.
+                val subtitled = master?.contains("/pl/s", true) == true
                 val stream = when {
+                    subtitled && variant != null -> NativeXStream(variant, audio, master, null)
                     master != null -> NativeXStream(master, null, variant, audio)
                     mp4 != null -> NativeXStream(mp4, null, variant, audio)
                     variant != null && audio != null -> NativeXStream(variant, audio)
