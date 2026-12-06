@@ -72,7 +72,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -99,6 +104,25 @@ data class NativeXStream(
 data class NativeEntry(val pageUrl: String, val stream: NativeXStream, val mediaId: String)
 
 private val PlayerAccent = Color(0xFF91A9FF)
+
+/**
+ * One disk cache shared by every native player: going back to a clip (上一則 / Back from a
+ * profile) replays the already-downloaded segments instantly instead of fetching them again.
+ */
+@OptIn(UnstableApi::class)
+internal object NativePlayerCache {
+    @Volatile private var cache: SimpleCache? = null
+    fun get(context: android.content.Context): SimpleCache? = cache ?: synchronized(this) {
+        cache ?: runCatching {
+            SimpleCache(
+                java.io.File(context.applicationContext.cacheDir, "native_player"),
+                LeastRecentlyUsedCacheEvictor(300L * 1024 * 1024),
+                StandaloneDatabaseProvider(context.applicationContext)
+            )
+        }.onFailure { AppLog.log("原生播放", "快取無法使用 " + (it.message ?: "")) }
+            .getOrNull().also { cache = it }
+    }
+}
 
 /** Gesture / timeline math, the same as the My Player project's PlayerMath. */
 internal object NativePlayerMath {
@@ -163,7 +187,13 @@ fun NativeXPlayer(
     val swipe by rememberUpdatedState(onSwipe)
     val failed by rememberUpdatedState(onFailed)
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        // Start as soon as ~0.6s is buffered (default waits 2.5s) -> clips appear faster
+        // after a swipe; after a stall resume at 1.5s instead of 5s.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 50_000, 600, 1_500)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context).setLoadControl(loadControl).build().apply {
             repeatMode = Player.REPEAT_MODE_ONE
             playWhenReady = true
         }
@@ -239,11 +269,18 @@ fun NativeXPlayer(
                 mapOf("Referer" to "https://x.com/", "Origin" to "https://x.com")
             )
         if (userAgent.isNotBlank()) http.setUserAgent(userAgent)
+        val cache = NativePlayerCache.get(context)
+        val factory: androidx.media3.datasource.DataSource.Factory = if (cache != null)
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(http)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        else http
         fun source(url: String): MediaSource {
             val item = MediaItem.fromUri(url)
             return if (url.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
-                HlsMediaSource.Factory(http).createMediaSource(item)
-            else ProgressiveMediaSource.Factory(http).createMediaSource(item)
+                HlsMediaSource.Factory(factory).createMediaSource(item)
+            else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
         }
         fun start(video: String, audio: String?) {
             val media = audio?.let { MergingMediaSource(source(video), source(it)) } ?: source(video)
