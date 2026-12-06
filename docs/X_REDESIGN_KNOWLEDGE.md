@@ -308,3 +308,6 @@
 - `AppLog.log` 會在 WebView 的 console 回呼（UI 執行緒）被呼叫，每次點擊都會寫檔，偶爾還整檔重寫（裁切）→ 觸控卡頓。改為單一背景執行緒依序寫入（時間格式也在該執行緒，因 SimpleDateFormat 非執行緒安全）。
 - 播放頁「隱藏作者/說明」整頁掃描：由每秒改為每 ~5 秒（進入新網址的前 3 秒仍每秒），平時靠 MutationObserver 與點擊後補掃。
 - 版面診斷 `X_LAYOUT_DIAG_SCRIPT` 改為約每 15 秒一次。
+
+## 首頁/清單影片的原生進度線
+- 清單影片點擊會開 App 的檢視分頁，X 內嵌播放器的進度線（aria-label「搜尋滑桿」，role=slider）沒有用途，於 `timeline-pref` 開啟時以 CSS 隱藏 `article` 內的該滑桿（音量滑桿除外）。樣式表版本改為 v5（移除 v4），已開著的頁面重新整理後生效。

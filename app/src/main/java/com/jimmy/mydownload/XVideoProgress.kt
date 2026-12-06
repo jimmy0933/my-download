@@ -59,7 +59,8 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
   document.getElementById('mydownload-optional-native-seek-css')?.remove();
   document.getElementById('mydownload-optional-native-seek-css-v2')?.remove();
   document.getElementById('mydownload-optional-native-seek-css-v3')?.remove();
-  const cssId='mydownload-optional-native-seek-css-v4';
+  document.getElementById('mydownload-optional-native-seek-css-v4')?.remove();
+  const cssId='mydownload-optional-native-seek-css-v5';
   if (!document.getElementById(cssId)) {
     const style=document.createElement('style');
     style.id=cssId;
@@ -95,6 +96,16 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
         [aria-label*="seek" i],[aria-label*="播放進度"]
       ):not(#mydownload-optional-x-progress):not(#mydownload-optional-x-progress *):not(:has(video,[data-testid="like"],[data-testid="unlike"],[data-testid="bookmark"],
                  [data-testid="removeBookmark"],[data-testid="reply"],[data-testid="retweet"])) {
+        opacity:0 !important;
+        pointer-events:none !important;
+      }
+      /* Home / list feeds: a tap opens the video in the app's own viewer, so X's inline
+         seek line on feed videos is useless clutter. Hide it (not the volume slider). */
+      html[data-mydownload-timeline-pref="1"]
+      article :is(
+        [aria-label="搜尋滑桿"],[aria-label*="Seek slider" i],
+        [role="slider"]:not([aria-label*="volume" i]):not([aria-label*="音量"]):not([data-testid*="volume" i])
+      ) {
         opacity:0 !important;
         pointer-events:none !important;
       }
