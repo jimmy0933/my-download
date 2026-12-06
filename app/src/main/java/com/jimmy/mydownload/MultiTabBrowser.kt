@@ -2740,6 +2740,8 @@ fun MultiTabBrowser(
     // Like / bookmark state of the clip on screen (null = button not found).
     val nativeLiked = remember(context) { mutableStateMapOf<String, Boolean?>() }
     val nativeBookmarked = remember(context) { mutableStateMapOf<String, Boolean?>() }
+    // Author of the clip on screen: handle to avatar image URL.
+    val nativeAvatar = remember(context) { mutableStateMapOf<String, Pair<String, String>>() }
     val nativeHidden = remember(context) { mutableStateMapOf<String, String>() }
 
     // Popup windows (e.g. X's third-party login) and the tab that opened them.
@@ -3002,8 +3004,20 @@ fun MultiTabBrowser(
   function st(p,on){if(!p)return null;var l=(p.b.getAttribute('aria-label')||'')+' '+(p.b.getAttribute('data-testid')||'');
     return {x:p.r.left+p.r.width/2,y:p.r.top+p.r.height/2,on:on.test(l)};}
   var lk=pick(/喜歡|(^|\s)(un)?like/i),bm=pick(/書籤|bookmark/i);
+  // The clip author's avatar: a small square profile link (with its image) on screen.
+  var av=null;
+  document.querySelectorAll('a[href]').forEach(function(a){
+    if(av)return;var h=(a.getAttribute('href')||'').split('?')[0];
+    if(!/^\/[A-Za-z0-9_]{1,15}\/?$/.test(h))return;
+    var r=a.getBoundingClientRect();
+    if(r.width<24||r.width>110||Math.abs(r.width-r.height)>10||r.bottom<=0||r.top>=innerHeight)return;
+    var img=a.querySelector('img');var src=img&&(img.currentSrc||img.src)||'';
+    if(!src){var bg=a.querySelector('[style*="background-image"]');
+      var m=bg&&/url\(["']?([^"')]+)/.exec(bg.style.backgroundImage||'');if(m)src=m[1];}
+    av={h:h.replace(/^\/|\/$/g,''),src:src};
+  });
   return JSON.stringify({like:st(lk,/已喜歡|unlike|liked/i),bm:st(bm,/已加入書籤|移除書籤|removeBookmark|bookmarked/i),
-    dpr:window.devicePixelRatio||1});
+    av:av,dpr:window.devicePixelRatio||1});
 })()
 """.trimIndent()
 
@@ -3015,6 +3029,10 @@ fun MultiTabBrowser(
                 val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
                 nativeLiked[tab.id] = json?.optJSONObject("like")?.optBoolean("on")
                 nativeBookmarked[tab.id] = json?.optJSONObject("bm")?.optBoolean("on")
+                json?.optJSONObject("av")?.let { av ->
+                    val handle = av.optString("h")
+                    if (handle.isNotBlank()) nativeAvatar[tab.id] = handle to av.optString("src")
+                }
                 onDone?.invoke(json)
             }
         }, delayMs)
@@ -4133,7 +4151,14 @@ fun MultiTabBrowser(
             // Native mode: a viewer tab never shows X's web page. Until the first stream is
             // found it is a black loading screen; after that, the built-in player.
             val nativeEntry = nativeStreams[selected.id]
-            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null) {
+            // An author's profile opened from the player is browsed as a web page; Back
+            // returns to the clip (clipBeforeProfile).
+            val onProfile = runCatching { java.net.URI(selected.url).path.orEmpty() }
+                .getOrDefault("").let { path ->
+                    Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$").matches(path) &&
+                        !Regex("^/(home|explore|search|notifications|messages|i)(/.*)?$").matches(path)
+                }
+            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile) {
                 val nativeTab = selected
                 if (nativeHidden[selected.id] == selected.url) {
                     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -4153,6 +4178,20 @@ fun MultiTabBrowser(
                         bookmarked = nativeBookmarked[selected.id],
                         onLike = { tapNativeAction(nativeTab, "like") },
                         onBookmark = { tapNativeAction(nativeTab, "bm") },
+                        avatarUrl = nativeAvatar[selected.id]?.second,
+                        onAvatar = {
+                            val handle = nativeAvatar[nativeTab.id]?.first
+                            val web = webViews[nativeTab.id]
+                            if (handle != null && web != null) {
+                                AppLog.log("原生播放", "開作者主頁 " + handle)
+                                web.evaluateJavascript(
+                                    "(function(h){var a=Array.prototype.slice.call(document.querySelectorAll('a[href]'))" +
+                                        ".find(function(e){return (e.getAttribute('href')||'').toLowerCase()==='/'+h.toLowerCase();});" +
+                                        "if(a){a.click();return 'click';}location.href='/'+h;return 'nav';})('" + handle + "')",
+                                    null
+                                )
+                            }
+                        },
                         userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
                         modifier = Modifier.fillMaxSize(),
                         onSwipe = { dir ->

@@ -4,6 +4,12 @@ import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,6 +149,8 @@ fun NativeXPlayer(
     bookmarked: Boolean? = null,
     onLike: () -> Unit = {},
     onBookmark: () -> Unit = {},
+    avatarUrl: String? = null,
+    onAvatar: () -> Unit = {},
     onSwipe: (Int) -> Unit,
     onFailed: () -> Unit = {}
 ) {
@@ -434,6 +442,19 @@ fun NativeXPlayer(
                 modifier = Modifier.align(Alignment.Center).size(42.dp)
             )
         }
+        // The author's avatar, as on X's viewer: tap opens the author's profile.
+        if (avatarUrl != null) {
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = if (controlsVisible) 128.dp else 40.dp)
+                    .size(46.dp)
+                    .background(Color(0x55000000), CircleShape)
+                    .pointerInput(Unit) { detectTapGestures(onTap = { onAvatar() }) },
+                contentAlignment = Alignment.Center
+            ) {
+                RemoteAvatar(avatarUrl, Modifier.size(44.dp))
+            }
+        }
         // X's Like / Bookmark for the clip on screen (tapped on the page underneath).
         Column(
             Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
@@ -547,4 +568,27 @@ private fun boundedPan(pan: Offset, zoom: Float, width: Float, height: Float): O
     val dx = (zoom - 1f).coerceAtLeast(0f) * width / 2f
     val dy = (zoom - 1f).coerceAtLeast(0f) * height / 2f
     return Offset(pan.x.coerceIn(-dx, dx), pan.y.coerceIn(-dy, dy))
+}
+
+/** Small network image (the author's avatar) without an image library. */
+@Composable
+private fun RemoteAvatar(url: String, modifier: Modifier) {
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        if (url.isBlank()) return@LaunchedEffect
+        bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                java.net.URL(url).openStream().use { input ->
+                    android.graphics.BitmapFactory.decodeStream(input)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
+    val image = bitmap
+    if (image != null) {
+        Image(image, contentDescription = "作者主頁", contentScale = ContentScale.Crop,
+            modifier = modifier.clip(CircleShape))
+    } else {
+        Box(modifier.clip(CircleShape).background(Color(0x66FFFFFF)))
+    }
 }
