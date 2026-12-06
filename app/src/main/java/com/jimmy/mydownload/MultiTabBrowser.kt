@@ -3026,12 +3026,16 @@ fun MultiTabBrowser(
                 }
                 val mp4 = urls.filter { BrowserVideoDiscovery.kind(it) == "mp4" }
                     .maxByOrNull { pixels(it) }
-                val variant = hls.filter { it.contains("/avc1/", true) }.maxByOrNull { pixels(it) }
+                val avc = hls.filter { it.contains("/avc1/", true) }
+                // Phones may not decode 4K smoothly: prefer up to 1080p for the variant.
+                val variant = avc.filter { pixels(it) in 1..2_100_000 }.maxByOrNull { pixels(it) }
+                    ?: avc.minByOrNull { pixels(it).takeIf { p -> p > 0 } ?: Int.MAX_VALUE }
                 val audio = hls.firstOrNull { it.contains("/mp4a/", true) }
                 val stream = when {
-                    master != null -> NativeXStream(master)
-                    mp4 != null -> NativeXStream(mp4)
+                    master != null -> NativeXStream(master, null, variant, audio)
+                    mp4 != null -> NativeXStream(mp4, null, variant, audio)
                     variant != null && audio != null -> NativeXStream(variant, audio)
+                    variant != null -> NativeXStream(variant)
                     else -> null
                 } ?: return@evaluateJavascript
                 nativeStreams[tab.id] = NativeEntry(pageUrl, stream, mediaId)
