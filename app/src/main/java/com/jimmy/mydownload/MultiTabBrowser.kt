@@ -2974,10 +2974,20 @@ fun MultiTabBrowser(
                 "var cards=[];vids.forEach(function(v){var c=card(v);if(cards.indexOf(c)<0)cards.push(c);});" +
                 "cards.sort(function(a,b){return a.getBoundingClientRect().top-b.getBoundingClientRect().top;});" +
                 "var cur=0,best=1e9;cards.forEach(function(c,i){var t=Math.abs(c.getBoundingClientRect().top-top0);" +
-                "if(t<best){best=t;cur=i;}});var target=cards[cur+d];" +
-                "if(!target){sc.scrollBy({top:d*h,behavior:'instant'});return 'more';}" +
+                "if(t<best){best=t;cur=i;}});" +
+                // Ads: a promoted label, or no Like / Bookmark buttons on the card -> skip.
+                "function isAd(c){var t=(c.innerText||'');" +
+                "if(/(^|\\n)\\s*(推廣|廣告|贊助|Promoted|Sponsored|Ad)\\s*($|\\n)/i.test(t))return true;" +
+                // Buttons may sit in an overlay outside the card element: match by position.
+                "var r=c.getBoundingClientRect(),has=false;" +
+                "document.querySelectorAll('[aria-label*=\"喜歡\"],[aria-label*=\"Like\" i],[aria-label*=\"書籤\"],[aria-label*=\"Bookmark\" i]').forEach(function(b){" +
+                "var q=b.getBoundingClientRect();var cy=(q.top+q.bottom)/2;if(q.width>0&&cy>=r.top&&cy<=r.bottom)has=true;});" +
+                "return !has;}" +
+                "var k=cur+d,ads=0;while(cards[k]&&isAd(cards[k])&&ads<5){k+=d;ads++;}" +
+                "var target=cards[k];" +
+                "if(!target){sc.scrollBy({top:d*h*(ads+1),behavior:'instant'});return 'more ads='+ads;}" +
                 "sc.scrollBy({top:target.getBoundingClientRect().top-top0,behavior:'instant'});" +
-                "return 'card '+(cur+d)+'/'+cards.length;})(" + dir + ")"
+                "return 'card '+k+'/'+cards.length+(ads?' 跳過廣告='+ads:'');})(" + dir + ")"
         ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw) }
     }
 
