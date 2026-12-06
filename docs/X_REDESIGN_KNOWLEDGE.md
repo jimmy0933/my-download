@@ -318,3 +318,4 @@
 - 手勢：單擊顯示控制列；雙擊左/右 ±10 秒、中間暫停/播放；上下滑：書籤/喜歡依清單順序（`stepListVideo`），首頁捲動 X 播放頁到上/下一張卡片＝X 推薦（`stepXFeed`）。右上角地球鈕切回網頁；播放錯誤自動切回網頁並提示。
 - 日誌標籤「原生播放」。Media3 1.4.1。
 - 設定「用哪個播放器」：App 內建（預設，可上下滑）、每次詢問、或已安裝且能開 https 串流的 App（VLC、MX Player…；Manifest `<queries>` 需含 https + video/* 與 m3u8 MIME）。外部播放器以 ACTION_VIEW 開 master m3u8／MP4，只播單支；需分離音訊（變體+音訊）的情況仍用內建播放器。
+- 內建播放器改用 My Player（jimmy0933/my-player）的 ViewerScreen 操作：TextureView（才能用 graphicsLayer 放大）、單擊叫出時間＋細進度條（3 秒自動隱藏）、中間點暫停、左右 30% 雙擊 ±10 秒（第一下只叫出控制）、左右拖曳即時快轉（65ms/px）、上下滑 >85dp 換片、雙指放大平移、放大時雙擊還原。程式在 `NativeXPlayer.kt`（`NativePlayerMath` 與 My Player 的 PlayerMath 相同）。
