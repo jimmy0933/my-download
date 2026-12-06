@@ -319,3 +319,5 @@
 - 日誌標籤「原生播放」。Media3 1.4.1。
 - 設定「用哪個播放器」：App 內建（預設，可上下滑）、每次詢問、或已安裝且能開 https 串流的 App（VLC、MX Player…；Manifest `<queries>` 需含 https + video/* 與 m3u8 MIME）。外部播放器以 ACTION_VIEW 開 master m3u8／MP4，只播單支；需分離音訊（變體+音訊）的情況仍用內建播放器。
 - 內建播放器改用 My Player（jimmy0933/my-player）的 ViewerScreen 操作：TextureView（才能用 graphicsLayer 放大）、單擊叫出時間＋細進度條（3 秒自動隱藏）、中間點暫停、左右 30% 雙擊 ±10 秒（第一下只叫出控制）、左右拖曳即時快轉（65ms/px）、上下滑 >85dp 換片、雙指放大平移、放大時雙擊還原。程式在 `NativeXPlayer.kt`（`NativePlayerMath` 與 My Player 的 PlayerMath 相同）。
+- 換片加速：滑動後 `pollNativeStream` 每 300ms 找新影片來源（不再等每秒輪詢）；切換期間原生畫面保留上一支（暫停＋轉圈），不閃回 X 網頁；`NativeEntry.mediaId` 防止剛滑動時 DOM 仍指向舊影片而重播同一支。
+- 原生畫面右側喜歡/書籤：`nativeActionScript` 找畫面內 X 的喜歡/書籤按鈕（aria-label「已喜歡」「已加入書籤」判斷狀態），以 `tapWebView` 真實點擊底下網頁的按鈕，0.9 秒後更新圖示；每 ~5 秒同步一次狀態。

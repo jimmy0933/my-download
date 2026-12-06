@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,12 +19,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -76,6 +82,9 @@ import kotlin.math.abs
 /** A stream picked from what X's own page player requested. */
 data class NativeXStream(val video: String, val audio: String? = null)
 
+/** The stream found for one viewer page, and the X media ID it belongs to. */
+data class NativeEntry(val pageUrl: String, val stream: NativeXStream, val mediaId: String)
+
 private val PlayerAccent = Color(0xFF91A9FF)
 
 /** Gesture / timeline math, the same as the My Player project's PlayerMath. */
@@ -122,6 +131,11 @@ fun NativeXPlayer(
     stream: NativeXStream,
     userAgent: String,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    liked: Boolean? = null,
+    bookmarked: Boolean? = null,
+    onLike: () -> Unit = {},
+    onBookmark: () -> Unit = {},
     onSwipe: (Int) -> Unit,
     onShowWeb: () -> Unit,
     onFailed: () -> Unit
@@ -366,6 +380,43 @@ fun NativeXPlayer(
                     tint = Color.White.copy(alpha = .87f),
                     modifier = Modifier.size(32.dp)
                 )
+            }
+        }
+        if (loading) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = .8f),
+                modifier = Modifier.align(Alignment.Center).size(42.dp)
+            )
+        }
+        // X's Like / Bookmark for the clip on screen (tapped on the page underneath).
+        Column(
+            Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (liked != null) {
+                IconButton(
+                    onClick = onLike,
+                    modifier = Modifier.background(Color(0x55000000), CircleShape)
+                ) {
+                    Icon(
+                        if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (liked) "取消喜歡" else "喜歡",
+                        tint = if (liked) Color(0xFFF91880) else Color.White
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            if (bookmarked != null) {
+                IconButton(
+                    onClick = onBookmark,
+                    modifier = Modifier.background(Color(0x55000000), CircleShape)
+                ) {
+                    Icon(
+                        if (bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        contentDescription = if (bookmarked) "移除書籤" else "加入書籤",
+                        tint = if (bookmarked) Color(0xFF1D9BF0) else Color.White
+                    )
+                }
             }
         }
         if (seekHint.isNotEmpty()) {
