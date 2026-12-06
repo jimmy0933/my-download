@@ -80,7 +80,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** A stream picked from what X's own page player requested. */
-data class NativeXStream(val video: String, val audio: String? = null)
+data class NativeXStream(
+    val video: String,
+    val audio: String? = null,
+    /** Used when the first choice never shows a picture (e.g. a 4K / odd master playlist). */
+    val fallbackVideo: String? = null,
+    val fallbackAudio: String? = null
+)
 
 /** The stream found for one viewer page, and the X media ID it belongs to. */
 data class NativeEntry(val pageUrl: String, val stream: NativeXStream, val mediaId: String)
@@ -155,11 +161,20 @@ fun NativeXPlayer(
         }
     }
 
+    // Counts rendered first frames; the black-screen watchdog compares against it.
+    var frames by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 AppLog.log("原生播放", "錯誤 " + error.errorCodeName + " " + (error.message ?: ""))
                 failed()
+            }
+            override fun onRenderedFirstFrame() { frames++ }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0) {
+                    AppLog.log("原生播放", "畫面 " + videoSize.width + "x" + videoSize.height +
+                        " " + (player.videoFormat?.sampleMimeType ?: ""))
+                }
             }
         }
         player.addListener(listener)
@@ -212,16 +227,32 @@ fun NativeXPlayer(
                 HlsMediaSource.Factory(http).createMediaSource(item)
             else ProgressiveMediaSource.Factory(http).createMediaSource(item)
         }
-        val media = stream.audio?.let { MergingMediaSource(source(stream.video), source(it)) }
-            ?: source(stream.video)
-        player.setMediaSource(media)
-        player.prepare()
-        player.play()
-        AppLog.log(
-            "原生播放",
-            "開始 " + stream.video.substringBefore('?').takeLast(60) +
-                (if (stream.audio != null) " +音訊" else "")
-        )
+        fun start(video: String, audio: String?) {
+            val media = audio?.let { MergingMediaSource(source(video), source(it)) } ?: source(video)
+            player.setMediaSource(media)
+            player.prepare()
+            player.play()
+            AppLog.log(
+                "原生播放",
+                "開始 " + video.substringBefore('?').takeLast(60) + (if (audio != null) " +音訊" else "")
+            )
+        }
+        val framesAtStart = frames
+        start(stream.video, stream.audio)
+        // Black-screen watchdog: no picture after a few seconds -> the single-quality
+        // variant (+ audio); still nothing -> back to X's own page player.
+        delay(4_500L)
+        if (frames != framesAtStart) return@LaunchedEffect
+        val fallback = stream.fallbackVideo
+        if (fallback != null && fallback != stream.video) {
+            AppLog.log("原生播放", "4.5 秒沒有畫面（狀態=" + player.playbackState + "），改用單一畫質")
+            val before = frames
+            start(fallback, stream.fallbackAudio)
+            delay(6_000L)
+            if (frames != before) return@LaunchedEffect
+        }
+        AppLog.log("原生播放", "仍沒有畫面，切回網頁播放")
+        failed()
     }
     LaunchedEffect(player, stream) {
         while (isActive) {
