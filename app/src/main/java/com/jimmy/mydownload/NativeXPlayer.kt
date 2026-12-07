@@ -413,7 +413,6 @@ fun NativeXPlayer(
                     swipe(direction)
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
-                    )
                     // One tap anywhere toggles play / pause (and shows the controls).
                     fun singleTap() = togglePlayback()
                     val now = down.uptimeMillis
