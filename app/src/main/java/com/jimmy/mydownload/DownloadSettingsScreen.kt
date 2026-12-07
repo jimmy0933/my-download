@@ -396,10 +396,35 @@ fun DownloadSettingsScreen(
                     fontWeight = FontWeight.SemiBold)
                 XVisibilitySetting(
                     title = "用手機原生播放器播放",
-                    description = "從清單點開的影片改用內建 My Player 播放器：點一下叫出進度條、中間點暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大。右側有喜歡、書籤按鈕。播放頁不再顯示 X 網頁。",
+                    description = "從清單點開的影片改用內建 My Player 播放器：點一下播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大。右側有喜歡、書籤按鈕。播放頁不再顯示 X 網頁。",
                     hidden = xDisplayOptions.useNativePlayer,
                     onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(useNativePlayer = it)) }
                 )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("進度條位置", fontWeight = FontWeight.Medium)
+                    Text(
+                        if (xDisplayOptions.nativeTimelineLift == 0) "最底部"
+                        else "往上 ${xDisplayOptions.nativeTimelineLift} dp",
+                        color = Color(0xFF27DBB3), fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Slider(
+                    value = xDisplayOptions.nativeTimelineLift.toFloat(),
+                    onValueChange = { lift ->
+                        onXDisplayChange(xDisplayOptions.copy(
+                            nativeTimelineLift = (lift / 8f).roundToInt() * 8
+                        ))
+                    },
+                    valueRange = 0f..240f,
+                    enabled = xDisplayOptions.useNativePlayer,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("內建播放器的進度條與播放鈕離畫面底部的高度；往右拖越高（例如避開手機底部手勢列）。",
+                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
                 Text("用哪個播放器", fontWeight = FontWeight.Medium)
                 Box {
                     OutlinedButton(
