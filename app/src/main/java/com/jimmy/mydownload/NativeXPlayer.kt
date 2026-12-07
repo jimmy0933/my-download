@@ -413,7 +413,7 @@ fun NativeXPlayer(
                     swipe(direction)
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
-                    // One tap anywhere toggles play / pause (and shows the controls).
+                    // A single tap in the middle toggles play / pause (and shows the controls).
                     fun singleTap() = togglePlayback()
                     val now = down.uptimeMillis
                     val doubleTap = lastTapTime >= 0 && now - lastTapTime in 0L..330L &&
@@ -440,14 +440,11 @@ fun NativeXPlayer(
                             lastTapTime = -1; lastTapSide = 0; pendingTap = null
                         }
                     } else if (side != 0) {
-                        // Edge tap: wait briefly so a double tap can seek ±10s instead.
-                        pendingTap?.cancel()
+                        // Left / right 30%: a single tap only shows the controls, never pauses;
+                        // a second tap there seeks ±10s. Play / pause is the middle area only.
+                        pendingTap?.cancel(); pendingTap = null
                         lastTapTime = now; lastTapPoint = down.position; lastTapSide = side
-                        pendingTap = scope.launch {
-                            delay(310)
-                            singleTap()
-                            lastTapTime = -1; lastTapSide = 0; pendingTap = null
-                        }
+                        showControls()
                     } else {
                         pendingTap?.cancel(); pendingTap = null
                         lastTapTime = -1; lastTapSide = 0; singleTap()
