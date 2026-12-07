@@ -291,6 +291,40 @@ private val X_DISPLAY_SCRIPT = """
   if (flags[2] || flags[16]) selectors.push(
     mv + ':is(button,[role="button"],a)[aria-label*="觀看"]',
     mv + ':is(button,[role="button"],a)[aria-label*="View" i]');
+  // X's newer mobile web dropped data-testid on the feed's action buttons too (only an
+  // aria-label like "12 回覆。回覆" is left), so the same switches also match by label.
+  // Never the composer's own "回覆/Reply" submit button, never Like / Bookmark.
+  const act = ':is(button,[role="button"],a):not([data-testid^="tweetButton"])' +
+    ':not([aria-label*="喜歡"]):not([aria-label*="Like" i]):not([aria-label*="書籤"])' +
+    ':not([aria-label*="Bookmark" i])';
+  if (flags[0]) selectors.push(
+    act + '[aria-label*="回覆"]:not([aria-label="回覆"][type="submit"])',
+    act + '[aria-label*="Repl" i]');
+  if (flags[1]) selectors.push(
+    act + '[aria-label*="轉貼"]', act + '[aria-label*="轉發"]', act + '[aria-label*="轉推"]',
+    act + '[aria-label*="Repost" i]', act + '[aria-label*="Retweet" i]');
+  if (flags[2]) selectors.push(
+    act + '[aria-label*="次觀看"]', act + '[aria-label*="觀看次數"]',
+    act + '[aria-label*="查看貼文分析"]', act + '[aria-label*="post analytics" i]',
+    act + '[aria-label*=" views" i]', 'a[href*="/status/"][href$="/analytics"]');
+  if (flags[3]) selectors.push(
+    act + '[aria-label="分享貼文"]', act + '[aria-label="分享"]',
+    act + '[aria-label="Share post" i]', act + '[aria-label="Share" i]');
+  // Diagnostic (once per page): what the first feed post's action buttons look like.
+  if (!/\/status\//.test(location.pathname) && window.__mydownloadActDump !== location.pathname) {
+    const art = document.querySelector('article');
+    if (art) {
+      window.__mydownloadActDump = location.pathname;
+      const out = [];
+      art.querySelectorAll('button,[role="button"],a[href$="/analytics"]').forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || out.length >= 10) return;
+        out.push((el.getAttribute('data-testid') || '-') + ':' +
+          (el.getAttribute('aria-label') || '').slice(0, 24) + ':' + getComputedStyle(el).display);
+      });
+      console.log('[MDVIT] 貼文按鈕 ' + location.pathname + ' ' + out.join(' | '));
+    }
+  }
   if (flags[0]) selectors.push('[data-testid="reply"]');
   if (flags[1]) selectors.push('[data-testid="retweet"]', '[data-testid="unretweet"]');
   if (flags[2]) selectors.push(
