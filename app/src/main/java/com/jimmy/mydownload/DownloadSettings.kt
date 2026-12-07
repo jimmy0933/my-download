@@ -208,7 +208,8 @@ object DownloadSettings {
             hideViewerAuthorShortcut = prefs.getBoolean(X_HIDE_VIEWER_AUTHOR_SHORTCUT, false),
             customXProgressAutoHideSeconds = prefs.getInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, 0).coerceIn(0, 30),
             // Built-in player is the direction for this app: on unless turned off.
-            useNativePlayer = prefs.getBoolean(X_USE_NATIVE_PLAYER, true),
+            // Built-in player only (no X web player): always on.
+            useNativePlayer = true,
             nativeTimelineLift = prefs.getInt(X_NATIVE_TIMELINE_LIFT, 0).coerceIn(0, 240)
         )
     }
