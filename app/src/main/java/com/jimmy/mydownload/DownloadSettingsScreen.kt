@@ -317,7 +317,7 @@ fun DownloadSettingsScreen(
                         }
                     }
                 }
-                Text("可選系統預設、每次詢問，或已安裝的播放器。此設定用於下載完成的影片；X 網頁播放仍使用網頁播放器。",
+                Text("可選系統預設、每次詢問，或已安裝的播放器。此設定只用於下載完成的影片。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -333,7 +333,7 @@ fun DownloadSettingsScreen(
                 Text("X 網頁顯示設定", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold, color = Color(0xFF27DBB3))
                 Text(
-                    "只影響 App 內開啟的 X／Twitter 網頁。隱藏類開關開啟代表隱藏；愛心／收藏則開啟代表顯示。設定會自動儲存。",
+                    "只影響 App 內開啟的 X 網頁（首頁、清單等）。開關開啟代表隱藏。設定會自動儲存。",
                     color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall
                 )
                 HorizontalDivider(color = Color(0xFF304458))
@@ -394,12 +394,8 @@ fun DownloadSettingsScreen(
                 HorizontalDivider(color = Color(0xFF304458))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
-                XVisibilitySetting(
-                    title = "用手機原生播放器播放",
-                    description = "從清單點開的影片改用內建 My Player 播放器：點一下播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大。右側有喜歡、書籤按鈕。播放頁不再顯示 X 網頁。",
-                    hidden = xDisplayOptions.useNativePlayer,
-                    onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(useNativePlayer = it)) }
-                )
+                Text("從清單點開的影片一律用內建播放器：點一下播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；右側有喜歡、書籤，左下頭像可進作者主頁。",
+                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -420,8 +416,7 @@ fun DownloadSettingsScreen(
                         ))
                     },
                     valueRange = 0f..240f,
-                    enabled = xDisplayOptions.useNativePlayer,
-                    modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth()
                 )
                 Text("內建播放器的進度條與播放鈕離畫面底部的高度；往右拖越高（例如避開手機底部手勢列）。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
@@ -429,8 +424,7 @@ fun DownloadSettingsScreen(
                 Box {
                     OutlinedButton(
                         onClick = { streamMenuExpanded = true },
-                        enabled = xDisplayOptions.useNativePlayer,
-                        modifier = Modifier.fillMaxWidth()
+                                                modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(VideoPlayerApps.streamLabel(context, streamPlayer),
                             modifier = Modifier.weight(1f), maxLines = 1)
@@ -458,122 +452,6 @@ fun DownloadSettingsScreen(
                 }
                 Text("外部播放器（例如 VLC、MX Player）只播單一支影片，不能上下滑換片；看完按返回回到 App。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(color = Color(0xFF304458))
-                Text("X 播放進度條", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold)
-                Text(
-                    "預設保留 X 原本的進度條。兩個選項可獨立控制；若新進度條出現問題，關閉開關即可恢復。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall
-                )
-                XVisibilitySetting(
-                    title = "隱藏 X 原本進度條",
-                    description = "僅隱藏影片進度線，保留播放、音量與其他控制按鈕。",
-                    hidden = xDisplayOptions.hideNativeXVideoProgress,
-                    onHiddenChange = {
-                        onXDisplayChange(xDisplayOptions.copy(hideNativeXVideoProgress = it))
-                    }
-                )
-                XVisibilitySetting(
-                    title = "顯示新版進度條",
-                    description = "顯示可點擊及拖曳快轉的細進度條，不替換影片或調整播放器版面。",
-                    hidden = xDisplayOptions.showCustomXVideoProgress,
-                    onHiddenChange = {
-                        onXDisplayChange(xDisplayOptions.copy(showCustomXVideoProgress = it))
-                    }
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("新版進度條自動隱藏時間", fontWeight = FontWeight.Medium)
-                        Text(
-                            if (xDisplayOptions.customXProgressAutoHideSeconds == 0)
-                                "不自動隱藏"
-                            else "${xDisplayOptions.customXProgressAutoHideSeconds} 秒",
-                            color = Color(0xFF27DBB3), fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Slider(
-                        value = xDisplayOptions.customXProgressAutoHideSeconds.toFloat(),
-                        onValueChange = { seconds ->
-                            onXDisplayChange(xDisplayOptions.copy(
-                                customXProgressAutoHideSeconds = seconds.roundToInt()
-                                    .coerceIn(0, 30)
-                            ))
-                        },
-                        valueRange = 0f..30f,
-                        steps = 29,
-                        enabled = xDisplayOptions.showCustomXVideoProgress,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        "0 秒＝持續顯示；可選 1～30 秒。隱藏後單點影片畫面會再次顯示，拖曳時不會消失。",
-                        color = Color(0xFF9CAFC0),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                Text(
-                    "新版進度條左側只有一顆播放／暫停切換鈕，會依影片狀態切換圖示，並顯示已播放時間與總長度。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall
-                )
-                if (xDisplayOptions.hideNativeXVideoProgress &&
-                    !xDisplayOptions.showCustomXVideoProgress) {
-                    Text(
-                        "提醒：目前兩種進度條都不顯示。如需拖曳快轉，請開啟新版進度條或恢復 X 原本進度條。",
-                        color = Color(0xFFFFC48A),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                HorizontalDivider(color = Color(0xFF304458))
-                Text("X 影片底部操作列", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold)
-                Text(
-                    "只控制 X 原生愛心與收藏按鈕，不會建立額外按鈕；保留 X 原本的點擊、按讚與收藏狀態。若 X 尚未載入按鈕，App 不會自行生成。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall
-                )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("顯示愛心 ❤️", fontWeight = FontWeight.Medium)
-                        Text("顯示 X 原本的按讚／取消讚按鈕，不新增圖示。",
-                            color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = xDisplayOptions.showViewerLike,
-                        onCheckedChange = { onXDisplayChange(xDisplayOptions.copy(showViewerLike = it)) }
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("顯示收藏 🔖", fontWeight = FontWeight.Medium)
-                        Text("顯示 X 原本的收藏／移除收藏按鈕，不新增圖示。",
-                            color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = xDisplayOptions.showViewerBookmark,
-                        onCheckedChange = { onXDisplayChange(xDisplayOptions.copy(showViewerBookmark = it)) }
-                    )
-                }
-                HorizontalDivider(color = Color(0xFF304458))
-                XVisibilitySetting(
-                    title = "影片底部隱藏觀看次數",
-                    description = "只隱藏影片播放畫面底下的觀看數及圖表按鈕，不影響播放進度條。",
-                    hidden = xDisplayOptions.hideViewerViews,
-                    onHiddenChange = {
-                        onXDisplayChange(xDisplayOptions.copy(hideViewerViews = it))
-                    }
-                )
-                XVisibilitySetting(
-                    title = "影片底部隱藏分享按鈕",
-                    description = "只隱藏影片下方的分享圖示，保留其他播放及下載功能。",
-                    hidden = xDisplayOptions.hideViewerShare,
-                    onHiddenChange = {
-                        onXDisplayChange(xDisplayOptions.copy(hideViewerShare = it))
-                    }
-                )
             }
         }
 
@@ -785,23 +663,6 @@ fun DownloadSettingsScreen(
             )
         }
 
-        Button(
-            onClick = {
-                // Other preferences and destination are already stored when edited.
-                // This explicit action re-saves all current display/repair choices.
-                DownloadSettings.setXDisplayOptions(context, xDisplayOptions)
-                DownloadSettings.setFloatingButtonOpacityPercent(
-                    context, downloadButtonOpacityPercent
-                )
-                DownloadSettings.setAdBlockEnabled(context, adsBlocked)
-                DownloadSettings.setAutoRepairMp4(context, autoRepair)
-                DownloadSettings.setVideoPlayer(context, preferredPlayer)
-                notice = "所有設定已儲存，重開 App 仍會保留。"
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("儲存目前設定") }
-        Text("選項變更時也會自動儲存；此按鈕可再次確認寫入。",
-            color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
         if (notice.isNotBlank()) Text(notice, color = Color(0xFF27DBB3))
         if (error.isNotBlank()) Text(error, color = Color(0xFFFFB1A8))
     }
