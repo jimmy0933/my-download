@@ -169,6 +169,7 @@ fun NativeXPlayer(
     userAgent: String,
     modifier: Modifier = Modifier,
     loading: Boolean = false,
+    timelineLift: Int = 0,
     liked: Boolean? = null,
     bookmarked: Boolean? = null,
     onLike: () -> Unit = {},
@@ -412,14 +413,9 @@ fun NativeXPlayer(
                     swipe(direction)
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
-                    val isCentral = side == 0 && NativePlayerMath.centerTap(
-                        down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat()
                     )
-                    fun singleTap() {
-                        if (!controlsVisible) showControls()
-                        else if (isCentral) togglePlayback()
-                        else showControls()
-                    }
+                    // One tap anywhere toggles play / pause (and shows the controls).
+                    fun singleTap() = togglePlayback()
                     val now = down.uptimeMillis
                     val doubleTap = lastTapTime >= 0 && now - lastTapTime in 0L..330L &&
                         (down.position - lastTapPoint).getDistance() <= with(density) { 48.dp.toPx() }
@@ -445,10 +441,14 @@ fun NativeXPlayer(
                             lastTapTime = -1; lastTapSide = 0; pendingTap = null
                         }
                     } else if (side != 0) {
-                        // A single edge tap only reveals controls; a second one seeks.
-                        pendingTap?.cancel(); pendingTap = null
+                        // Edge tap: wait briefly so a double tap can seek ±10s instead.
+                        pendingTap?.cancel()
                         lastTapTime = now; lastTapPoint = down.position; lastTapSide = side
-                        showControls()
+                        pendingTap = scope.launch {
+                            delay(310)
+                            singleTap()
+                            lastTapTime = -1; lastTapSide = 0; pendingTap = null
+                        }
                     } else {
                         pendingTap?.cancel(); pendingTap = null
                         lastTapTime = -1; lastTapSide = 0; singleTap()
@@ -489,7 +489,8 @@ fun NativeXPlayer(
         if (avatarUrl != null) {
             Box(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(start = 14.dp, bottom = if (controlsVisible) 128.dp else 40.dp)
+                    .padding(start = 14.dp,
+                        bottom = (if (controlsVisible) 128 else 40).dp + timelineLift.dp)
                     .size(46.dp)
                     .background(Color(0x55000000), CircleShape)
                     .pointerInput(Unit) { detectTapGestures(onTap = { onAvatar() }) },
@@ -541,7 +542,8 @@ fun NativeXPlayer(
             Column(
                 Modifier.fillMaxWidth().align(Alignment.BottomCenter)
                     .padding(horizontal = if (isLandscape) 8.dp else 10.dp)
-                    .padding(top = 2.dp, bottom = if (isLandscape) 6.dp else 10.dp),
+                    .padding(top = 2.dp,
+                        bottom = (if (isLandscape) 6 else 10).dp + timelineLift.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(

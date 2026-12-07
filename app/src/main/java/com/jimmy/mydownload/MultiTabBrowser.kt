@@ -4198,6 +4198,7 @@ fun MultiTabBrowser(
                     // one is ready.
                     NativeXPlayer(
                         stream = nativeEntry.stream,
+                        timelineLift = xDisplayOptions.nativeTimelineLift,
                         loading = nativeEntry.pageUrl != selected.url,
                         liked = nativeLiked[selected.id],
                         bookmarked = nativeBookmarked[selected.id],
