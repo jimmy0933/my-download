@@ -413,8 +413,11 @@ fun NativeXPlayer(
                     swipe(direction)
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
-                    // A single tap in the middle toggles play / pause (and shows the controls).
-                    fun singleTap() = togglePlayback()
+                    // Play / pause only for a tap in the screen's centre box (middle half across,
+                    // 28%-64% down): taps near the timeline, the top or the edges only show controls.
+                    val central = NativePlayerMath.centerTap(
+                        down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat())
+                    fun singleTap() { if (central) togglePlayback() else showControls() }
                     val now = down.uptimeMillis
                     val doubleTap = lastTapTime >= 0 && now - lastTapTime in 0L..330L &&
                         (down.position - lastTapPoint).getDistance() <= with(density) { 48.dp.toPx() }
