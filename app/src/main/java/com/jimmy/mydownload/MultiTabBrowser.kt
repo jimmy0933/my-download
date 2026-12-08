@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
@@ -110,6 +111,9 @@ private fun BoxScope.MovableVideoControls(
     showDownload: Boolean,
     showFullscreen: Boolean,
     showManager: Boolean = false,
+    /** null: no clip to save; true/false: the clip on screen is / is not in 我的收藏. */
+    favorite: Boolean? = null,
+    onFavorite: () -> Unit = {},
     onMove: (FloatingDownloadPosition) -> Unit,
     onMoveFinished: (FloatingDownloadPosition) -> Unit,
     onDownload: () -> Unit,
@@ -181,6 +185,15 @@ private fun BoxScope.MovableVideoControls(
             ) {
                 Icon(Icons.Default.Download, contentDescription = "下載或偵測影片",
                     modifier = Modifier.size(25.dp))
+            }
+        }
+        if (favorite != null) {
+            IconButton(onClick = onFavorite, modifier = Modifier.size(46.dp)) {
+                Icon(
+                    if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                    contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
+                    tint = Color(0xFFFFC83D), modifier = Modifier.size(27.dp)
+                )
             }
         }
         if (showManager) {
@@ -4247,10 +4260,69 @@ fun MultiTabBrowser(
         }
     }
 
+    fun toggleNativeFavorite(nativeTab: TabViewState) {
+            val entry = nativeStreams[nativeTab.id]
+            if (entry != null && entry.pageUrl == nativeTab.url) {
+                if (FavoriteStore.contains(context, entry.mediaId)) {
+                    val removed = FavoriteStore.all(context).firstOrNull { it.mediaId == entry.mediaId }
+                    FavoriteStore.remove(context, entry.mediaId)
+                    AppLog.log("收藏", "移出我的收藏 " + entry.mediaId)
+                    XActions.unlikeAndUnbookmark(removed?.postUrl ?: nativeTab.url,
+                        currentWebView()?.settings?.userAgentString.orEmpty())
+                    nativeLiked[nativeTab.id] = false
+                    nativeBookmarked[nativeTab.id] = false
+                    Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤",
+                        Toast.LENGTH_SHORT).show()
+                } else {
+                    val avatar = nativeAvatar[nativeTab.id]
+                    FavoriteStore.add(context, Favorite(
+                        mediaId = entry.mediaId,
+                        postUrl = nativeTab.url.replace(
+                            Regex("/(?:mediaviewer|video/\\d+|photo/\\d+)/?$", RegexOption.IGNORE_CASE), ""),
+                        handle = avatar?.first.orEmpty(),
+                        avatar = avatar?.second.orEmpty(),
+                        video = entry.stream.video, audio = entry.stream.audio,
+                        fallbackVideo = entry.stream.fallbackVideo,
+                        fallbackAudio = entry.stream.fallbackAudio,
+                        addedAt = System.currentTimeMillis()
+                    ))
+                    // Preview picture: the video's poster on the page.
+                    webViews[nativeTab.id]?.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');var p=v&&v.poster;" +
+                            "if(!p){var i=document.querySelector('img[src*=\"video_thumb\"]');p=i&&i.src;}return p||'';})()"
+                    ) { raw ->
+                        val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
+                        if (poster.startsWith("http")) FavoriteStore.setThumb(context, entry.mediaId, poster)
+                    }
+                    AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
+                        " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
+                    // Also like + bookmark on X (only if not already on).
+                    if (nativeLiked[nativeTab.id] != true) tapNativeAction(nativeTab, "like")
+                    if (nativeBookmarked[nativeTab.id] != true) {
+                        host.postDelayed({
+                            if (nativeTab.url == entry.pageUrl) tapNativeAction(nativeTab, "bm")
+                        }, 1_300L)
+                    }
+                    Toast.makeText(context, "已加入我的收藏，並在 X 按喜歡＋書籤",
+                        Toast.LENGTH_SHORT).show()
+                }
+            }
+    }
+
+    // Native player turned sideways: true fullscreen (no toolbar, no system bars).
+    val nativeFull = visible && isLandscapeScreen() && xDisplayOptions.useNativePlayer &&
+        selected.parentTabId != null && nativeStreams[selected.id] != null &&
+        nativeHidden[selected.id] != selected.url &&
+        runCatching { java.net.URI(selected.url).path.orEmpty() }.getOrDefault("").let { path ->
+            !(Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$").matches(path) &&
+                !Regex("^/(home|explore|search|notifications|messages|i)(/.*)?$").matches(path))
+        }
+    ImmersiveWhile(nativeFull)
+
     Column(modifier.background(BrowserNavy)) {
         // Switching fullscreen only changes layout; AndroidView still owns the
         // same live host/WebView instance and retains playback state.
-        if (!browserVideoFullscreen) Row(
+        if (!browserVideoFullscreen && !nativeFull) Row(
             Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -4308,7 +4380,7 @@ fun MultiTabBrowser(
                     modifier = Modifier.size(24.dp))
             }
         }
-        if (!browserVideoFullscreen && selected.progress in 1..99) {
+        if (!browserVideoFullscreen && !nativeFull && selected.progress in 1..99) {
             LinearProgressIndicator(
                 progress = { selected.progress / 100f },
                 modifier = Modifier.fillMaxWidth(), color = BrowserGreen
@@ -4348,60 +4420,11 @@ fun MultiTabBrowser(
                         stream = nativeEntry.stream,
                         timelineLift = xDisplayOptions.nativeTimelineLift,
                         loading = nativeEntry.pageUrl != selected.url,
-                        liked = nativeLiked[selected.id],
-                        bookmarked = nativeBookmarked[selected.id],
-                        favorite = run {
-                            FavoriteStore.version.intValue
-                            FavoriteStore.contains(context, nativeEntry.mediaId)
-                        },
-                        onFavorite = {
-                            val entry = nativeStreams[nativeTab.id]
-                            if (entry != null && entry.pageUrl == nativeTab.url) {
-                                if (FavoriteStore.contains(context, entry.mediaId)) {
-                                    val removed = FavoriteStore.all(context).firstOrNull { it.mediaId == entry.mediaId }
-                                    FavoriteStore.remove(context, entry.mediaId)
-                                    AppLog.log("收藏", "移出我的收藏 " + entry.mediaId)
-                                    XActions.unlikeAndUnbookmark(removed?.postUrl ?: nativeTab.url,
-                                        currentWebView()?.settings?.userAgentString.orEmpty())
-                                    nativeLiked[nativeTab.id] = false
-                                    nativeBookmarked[nativeTab.id] = false
-                                    Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤",
-                                        Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val avatar = nativeAvatar[nativeTab.id]
-                                    FavoriteStore.add(context, Favorite(
-                                        mediaId = entry.mediaId,
-                                        postUrl = nativeTab.url.replace(
-                                            Regex("/(?:mediaviewer|video/\\d+|photo/\\d+)/?$", RegexOption.IGNORE_CASE), ""),
-                                        handle = avatar?.first.orEmpty(),
-                                        avatar = avatar?.second.orEmpty(),
-                                        video = entry.stream.video, audio = entry.stream.audio,
-                                        fallbackVideo = entry.stream.fallbackVideo,
-                                        fallbackAudio = entry.stream.fallbackAudio,
-                                        addedAt = System.currentTimeMillis()
-                                    ))
-                                    // Preview picture: the video's poster on the page.
-                                    webViews[nativeTab.id]?.evaluateJavascript(
-                                        "(function(){var v=document.querySelector('video');var p=v&&v.poster;" +
-                                            "if(!p){var i=document.querySelector('img[src*=\"video_thumb\"]');p=i&&i.src;}return p||'';})()"
-                                    ) { raw ->
-                                        val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
-                                        if (poster.startsWith("http")) FavoriteStore.setThumb(context, entry.mediaId, poster)
-                                    }
-                                    AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
-                                        " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
-                                    // Also like + bookmark on X (only if not already on).
-                                    if (nativeLiked[nativeTab.id] != true) tapNativeAction(nativeTab, "like")
-                                    if (nativeBookmarked[nativeTab.id] != true) {
-                                        host.postDelayed({
-                                            if (nativeTab.url == entry.pageUrl) tapNativeAction(nativeTab, "bm")
-                                        }, 1_300L)
-                                    }
-                                    Toast.makeText(context, "已加入我的收藏，並在 X 按喜歡＋書籤",
-                                        Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
+                        // Only the 我的收藏 ☆ (in the pill); X's own like/bookmark buttons are not shown.
+                        liked = null,
+                        bookmarked = null,
+                        favorite = null,
+                        onFavorite = { toggleNativeFavorite(nativeTab) },
                         onLike = { tapNativeAction(nativeTab, "like") },
                         onBookmark = { tapNativeAction(nativeTab, "bm") },
                         avatarUrl = nativeAvatar[selected.id]?.second,
@@ -4574,7 +4597,15 @@ fun MultiTabBrowser(
                 videoElements.videos.isNotEmpty()
             val showFullscreenControl = visible && (xVideoVisible || browserVideoFullscreen)
             val showDownloadControl = visible && (directDownload || showXDownload)
-            if (showFullscreenControl || showDownloadControl) {
+            val pillEntry = nativeEntry?.takeIf {
+                visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
+                    nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
+            }
+            val pillFavorite = pillEntry?.let {
+                FavoriteStore.version.intValue
+                FavoriteStore.contains(context, it.mediaId)
+            }
+            if (showFullscreenControl || showDownloadControl || pillFavorite != null) {
                 val landscape = viewportWidth > viewportHeight
                 MovableVideoControls(
                     containerWidth = viewportWidth,
@@ -4586,6 +4617,8 @@ fun MultiTabBrowser(
                     showDownload = showDownloadControl,
                     showFullscreen = showFullscreenControl,
                     showManager = true,
+                    favorite = pillFavorite,
+                    onFavorite = { toggleNativeFavorite(selected) },
                     onMove = { moved ->
                         if (landscape) fullscreenLandscapePosition = moved
                         else fullscreenPortraitPosition = moved

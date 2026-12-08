@@ -293,28 +293,8 @@ fun RootScreen(shared: String) {
         Scaffold(
             containerColor = Navy,
             snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = {
-                // Browsing uses a single compact toolbar; keep download/settings
-                // navigation in the overflow menu rather than shrinking the web page.
-                if (tab != 0) NavigationBar(containerColor = Panel) {
-                    NavigationBarItem(
-                        selected = tab == 0, onClick = { tab = 0 },
-                        icon = { Icon(Icons.Default.Language, null) }, label = { Text("瀏覽網站") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == 3, onClick = { tab = 3 },
-                        icon = { Icon(Icons.Default.Star, null) }, label = { Text("我的收藏") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == 1, onClick = { tab = 1 },
-                        icon = { Icon(Icons.Default.Download, null) }, label = { Text("下載管理") }
-                    )
-                    NavigationBarItem(
-                        selected = tab == 2, onClick = { tab = 2 },
-                        icon = { Icon(Icons.Default.Settings, null) }, label = { Text("設定") }
-                    )
-                }
-            }
+            // No bottom bar: the browser toolbar and the floating pill open 我的收藏 /
+            // 下載管理 / 設定; Back returns to the browser.
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 MultiTabBrowser(
@@ -333,6 +313,7 @@ fun RootScreen(shared: String) {
                     importRequest = browserImportRequest,
                     onImportHandled = { browserImportRequest = null }
                 )
+                BackHandler(enabled = tab == 1 || tab == 2) { tab = 0 }
                 if (tab == 3) {
                     FavoritesScreen(
                         onOpenProfile = { path -> browserOpenRequest = path; tab = 0 },

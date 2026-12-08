@@ -404,3 +404,6 @@
 - 收藏清單右上角可切換 3 欄 / 單排（記在 favorites_ui.columns）。
 - 手動加入（播放器 ☆）時從頁面 `video.poster` 取預覽圖（`FavoriteStore.setThumb`）。
 - 移出我的收藏 → `XActions.unlikeAndUnbookmark`：直接 POST X GraphQL `UnfavoriteTweet`、`DeleteBookmark`（cookie＋ct0 csrf＋web bearer；queryId 由 `XActions.observe` 從 X 自己的請求學習，有預設值）。結果記在「收藏」記錄。
+- 底部四顆導覽鈕移除；瀏覽頁工具列與浮動膠囊負責導覽，下載管理／設定按返回回瀏覽。
+- 原生播放時膠囊多一顆 ☆（加入/移出我的收藏，`toggleNativeFavorite`）；播放器上 X 的喜歡/書籤/☆ 不再顯示。
+- 原生播放器橫向時真全螢幕（`ImmersiveWhile`：隱藏工具列與系統列），我的收藏播放也一樣。

@@ -67,6 +67,7 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
     }
 
     val current = favorites.getOrNull(playing)
+    ImmersiveWhile(current != null && isLandscapeScreen())
     if (current != null) {
         BackHandler { playing = -1 }
         NativeXPlayer(
