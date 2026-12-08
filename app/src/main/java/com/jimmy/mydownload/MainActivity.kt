@@ -146,7 +146,7 @@ fun RootScreen(shared: String) {
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(if (shared.isNotBlank()) 1 else 0) }
     var favoritesPlaying by remember { mutableStateOf(false) }
-    var playingDownload by rememberSaveable { mutableStateOf<String?>(null) }
+    var playingDownload by rememberSaveable { mutableStateOf<Long?>(null) }
     val defaultUserAgent = remember {
         runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
     }
