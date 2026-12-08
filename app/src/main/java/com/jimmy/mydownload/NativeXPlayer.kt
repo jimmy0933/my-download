@@ -556,8 +556,11 @@ fun NativeXPlayer(
             }
         }
         // X's Like / Bookmark for the clip on screen (tapped on the page underneath).
+        // Landscape: higher and away from the right edge, where Android's own
+        // Back/Home/Recents buttons appear.
         Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
+            Modifier.align(if (isLandscape) androidx.compose.ui.BiasAlignment(1f, -0.55f) else Alignment.CenterEnd)
+                .padding(end = if (isLandscape) 52.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (favorite != null) {
