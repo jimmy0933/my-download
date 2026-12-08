@@ -4297,8 +4297,11 @@ fun MultiTabBrowser(
                     ))
                     // Preview picture: the video's poster on the page.
                     webViews[nativeTab.id]?.evaluateJavascript(
-                        "(function(){var v=document.querySelector('video');var p=v&&v.poster;" +
-                            "if(!p){var i=document.querySelector('img[src*=\"video_thumb\"]');p=i&&i.src;}return p||'';})()"
+                        // Only a picture that belongs to THIS clip (the URL carries its media ID);
+                        // the viewer page also holds the neighbouring cards.
+                        "(function(id){var l=[];document.querySelectorAll('video[poster]').forEach(function(v){l.push(v.poster);});" +
+                            "document.querySelectorAll('img[src*=\"video_thumb\"]').forEach(function(i){l.push(i.src);});" +
+                            "for(var k=0;k<l.length;k++){if(l[k]&&l[k].indexOf(id)>=0)return l[k];}return '';})('" + entry.mediaId + "')"
                     ) { raw ->
                         val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
                         if (poster.startsWith("http")) FavoriteStore.setThumb(context, entry.mediaId, poster)

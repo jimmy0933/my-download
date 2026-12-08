@@ -30,25 +30,37 @@ internal object FavoriteThumbs {
     private val memory = android.util.LruCache<String, ImageBitmap>(80)
     private val gate = java.util.concurrent.Semaphore(3)
 
-    fun cached(id: String): ImageBitmap? = memory.get(id)
+
+    /** A poster of another clip (wrong card picked on the page) is ignored. */
+    fun posterFor(f: Favorite): String {
+        val t = f.thumb
+        val clipThumb = Regex("(?:amplify_video_thumb|ext_tw_video_thumb)/(\\d+)").find(t)?.groupValues?.get(1)
+        return if (clipThumb != null && clipThumb != f.mediaId) "" else t
+    }
+
+    /** Cache key: the clip AND its picture, so a re-added clip never shows an old picture. */
+    fun key(f: Favorite): String = f.mediaId + "_" + Integer.toHexString(posterFor(f).hashCode())
+
+    fun cached(f: Favorite): ImageBitmap? = memory.get(key(f))
 
     fun load(context: Context, f: Favorite, userAgent: String): ImageBitmap? {
-        memory.get(f.mediaId)?.let { return it }
-        val dir = File(context.cacheDir, "fav_thumbs").apply { mkdirs() }
-        val file = File(dir, f.mediaId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg")
+        val key = key(f)
+        memory.get(key)?.let { return it }
+        val dir = File(context.cacheDir, "fav_thumbs2").apply { mkdirs() }
+        val file = File(dir, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg")
         if (file.isFile) {
             BitmapFactory.decodeFile(file.path)?.let { bmp ->
-                return bmp.asImageBitmap().also { memory.put(f.mediaId, it) }
+                return bmp.asImageBitmap().also { memory.put(key, it) }
             }
         }
         gate.acquire()
         val bitmap = try {
-            fromPoster(f.thumb) ?: fromVideo(f, userAgent)
+            fromPoster(posterFor(f)) ?: fromVideo(f, userAgent)
         } finally { gate.release() }
         bitmap ?: return null
         val scaled = scale(bitmap)
         runCatching { file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) } }
-        return scaled.asImageBitmap().also { memory.put(f.mediaId, it) }
+        return scaled.asImageBitmap().also { memory.put(key, it) }
     }
 
     private fun fromPoster(url: String): Bitmap? {
@@ -86,7 +98,7 @@ internal object FavoriteThumbs {
 @Composable
 internal fun FavoriteThumb(favorite: Favorite, userAgent: String, modifier: Modifier) {
     val context = LocalContext.current
-    var image by remember(favorite.mediaId, favorite.thumb) { mutableStateOf(FavoriteThumbs.cached(favorite.mediaId)) }
+    var image by remember(favorite.mediaId, favorite.thumb) { mutableStateOf(FavoriteThumbs.cached(favorite)) }
     LaunchedEffect(favorite.mediaId, favorite.thumb) {
         if (image != null) return@LaunchedEffect
         image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
