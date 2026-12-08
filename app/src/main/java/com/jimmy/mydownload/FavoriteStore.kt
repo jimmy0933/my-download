@@ -60,6 +60,16 @@ object FavoriteStore {
         save(context, listOf(favorite) + all(context).filter { it.mediaId != favorite.mediaId })
     }
 
+    /** Append (keeping [list]'s order) the ones not saved yet; returns how many were added. */
+    @Synchronized
+    fun addAllAtEnd(context: Context, list: List<Favorite>): Int {
+        val existing = all(context)
+        val have = existing.map { it.mediaId }.toHashSet()
+        val fresh = list.filter { have.add(it.mediaId) }
+        if (fresh.isNotEmpty()) save(context, existing + fresh)
+        return fresh.size
+    }
+
     @Synchronized
     fun remove(context: Context, mediaId: String) {
         save(context, all(context).filter { it.mediaId != mediaId })
