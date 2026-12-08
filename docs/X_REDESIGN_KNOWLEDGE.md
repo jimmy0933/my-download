@@ -391,3 +391,4 @@
 - 從 JSON 找 rest_id+legacy+core.user_results 的貼文，取 extended_entities.media 的 video_info：最高位元率 MP4（含聲音）為主、m3u8 為備用；mediaId=media.id_str（與內建播放器的 amplify_video/<id> 一致）。作者：user.core.screen_name / legacy.screen_name，頭像：avatar.image_url / profile_image_url_https。
 - 8 輪仍攔不到任何回應（X 用了快取）→ 先導到 /home 再回清單一次。
 - cdn.syndication.twimg.com 對敏感內容回 TweetTombstone，不能用。
+- v385+: JS 掛勾 fetch/XHR 抓不到（實測一直 0 筆：X 啟動時就存好自己的 fetch 參照）。改為 shouldInterceptRequest 看到 /i/api/graphql/ 的 GET（排除 Home/TweetDetail 等），由 App 用相同 headers + CookieManager cookie 再送一次（單執行緒），在 Kotlin 解析 JSON 收集影片。記錄「匯入：看到 X 資料 <op>」與每次 +N，方便診斷。開始時先導到 /home 再回清單，強制 X 重新抓清單。
