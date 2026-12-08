@@ -9,6 +9,11 @@ import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -140,6 +145,7 @@ fun RootScreen(shared: String) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(if (shared.isNotBlank()) 1 else 0) }
+    var favoritesPlaying by remember { mutableStateOf(false) }
     var adsBlocked by remember { mutableStateOf(DownloadSettings.adBlockEnabled(context)) }
     var xDisplayOptions by remember { mutableStateOf(DownloadSettings.xDisplayOptions(context)) }
     var downloadButtonOpacityPercent by remember {
@@ -313,9 +319,25 @@ fun RootScreen(shared: String) {
                     importRequest = browserImportRequest,
                     onImportHandled = { browserImportRequest = null }
                 )
+                // 我的收藏 / 下載管理 / 設定: the same toolbar as the browser on top, the
+                // floating pill always available.
+                if (tab != 0) Column(Modifier.fillMaxSize().background(Navy)) {
+                    if (!(tab == 3 && favoritesPlaying && isLandscapeScreen())) AppTopBar(
+                        page = tab,
+                        canBack = true,
+                        onBack = { tab = 0 },
+                        onHome = { browserOpenRequest = "/home"; tab = 0 },
+                        onBookmarks = { browserOpenRequest = "/i/bookmarks"; tab = 0 },
+                        onRefresh = { browserOpenRequest = RELOAD_REQUEST; tab = 0 },
+                        onFavorites = { tab = 3 },
+                        onDownloads = { tab = 1 },
+                        onSettings = { tab = 2 }
+                    )
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 BackHandler(enabled = tab == 1 || tab == 2) { tab = 0 }
                 if (tab == 3) {
                     FavoritesScreen(
+                        onPlayingChange = { favoritesPlaying = it },
                         onOpenProfile = { path -> browserOpenRequest = path; tab = 0 },
                         onBack = { tab = 0 }
                     )
@@ -427,6 +449,33 @@ fun RootScreen(shared: String) {
                         },
                         onImportX = { path -> browserImportRequest = path; tab = 0 }
                     )
+                }
+
+                        val pillLandscape = constraints.maxWidth > constraints.maxHeight
+                        var pillPosition by remember(pillLandscape, tab) {
+                            mutableStateOf(DownloadSettings.floatingFullscreenPosition(context, pillLandscape))
+                        }
+                        MovableVideoControls(
+                            containerWidth = constraints.maxWidth,
+                            containerHeight = constraints.maxHeight,
+                            opacityPercent = downloadButtonOpacityPercent,
+                            position = pillPosition,
+                            fullscreen = false,
+                            showDownload = false,
+                            showFullscreen = false,
+                            showManager = true,
+                            showFavorites = true,
+                            onMove = { pillPosition = it },
+                            onMoveFinished = {
+                                pillPosition = it
+                                DownloadSettings.setFloatingFullscreenPosition(context, pillLandscape, it)
+                            },
+                            onDownload = {},
+                            onFullscreen = {},
+                            onManager = { tab = 1 },
+                            onFavorites = { tab = 3 }
+                        )
+                    }
                 }
 
                 // Keep the picker in the SAME Compose window and OVER the

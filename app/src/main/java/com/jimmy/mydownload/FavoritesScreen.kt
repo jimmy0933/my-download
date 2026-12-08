@@ -57,7 +57,11 @@ import java.util.Locale
  * built-in player (no X page), up/down swipes go through the list in order.
  */
 @Composable
-fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
+fun FavoritesScreen(
+    onOpenProfile: (String) -> Unit,
+    onBack: () -> Unit,
+    onPlayingChange: (Boolean) -> Unit = {}
+) {
     val context = LocalContext.current
     val version = FavoriteStore.version.intValue
     val favorites = remember(version) { FavoriteStore.all(context) }
@@ -68,6 +72,7 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
 
     val current = favorites.getOrNull(playing)
     ImmersiveWhile(current != null && isLandscapeScreen())
+    androidx.compose.runtime.LaunchedEffect(current != null) { onPlayingChange(current != null) }
     if (current != null) {
         BackHandler { playing = -1 }
         NativeXPlayer(
@@ -126,14 +131,6 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
                             tint = Color(0xFFB4C8D5))
                     }
                 }
-                Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出會同時取消 X 的喜歡＋書籤。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (favorites.isEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("還沒有收藏。播放影片時按右側的 ☆ 就會加入。", color = Color(0xFFB4C8D5),
-                    modifier = Modifier.padding(top = 24.dp))
             }
         }
         itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
