@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import java.io.File
@@ -106,9 +107,18 @@ internal fun FavoriteThumb(favorite: Favorite, userAgent: String, modifier: Modi
         }
     }
     val current = image
-    if (current != null) {
-        Image(current, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
-    } else {
-        Box(modifier.background(Color(0xFF1B2D40)))
+    // Fade the picture in (already cached ones show at once, no flicker while scrolling).
+    val alpha = remember(favorite.mediaId) {
+        androidx.compose.animation.core.Animatable(if (current != null) 1f else 0f)
+    }
+    LaunchedEffect(current != null) {
+        if (current != null) alpha.animateTo(1f, androidx.compose.animation.core.tween(220))
+    }
+    Box(modifier.background(Color(0xFF1B2D40))) {
+        if (current != null) {
+            Image(current, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+                    .graphicsLayer { this.alpha = alpha.value })
+        }
     }
 }

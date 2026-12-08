@@ -283,9 +283,11 @@ fun RootScreen(shared: String) {
             }
     }
 
+    // Read the list off the main thread and only recompose when something changed.
     LaunchedEffect(Unit) {
         while (true) {
-            downloads = DownloadStore.read(context)
+            val fresh = withContext(Dispatchers.IO) { DownloadStore.read(context) }
+            if (fresh != downloads) downloads = fresh
             delay(900)
         }
     }
@@ -380,9 +382,7 @@ fun RootScreen(shared: String) {
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item {
-                            Text("下載管理（" + downloads.size + "）",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold)
+                            PageTitle("下載管理", downloads.size)
                         }
                         if (downloads.isEmpty()) {
                             item {
@@ -393,7 +393,7 @@ fun RootScreen(shared: String) {
                         items(downloads, key = { it.id }) { item ->
                             val running = item.status !in setOf("完成", "失敗", "已暫停", "待儲存")
                             Card(
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.animateItem().fillMaxWidth()
                                     .clickable(enabled = item.status == "完成") {
                                         playDownloaded(item)
                                     },

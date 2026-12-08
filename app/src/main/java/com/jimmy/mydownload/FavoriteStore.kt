@@ -55,8 +55,15 @@ object FavoriteStore {
         }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
     }.getOrDefault(emptyList()).also { cache = it }
 
-    fun contains(context: Context, mediaId: String): Boolean =
-        mediaId.isNotBlank() && all(context).any { it.mediaId == mediaId }
+    private var ids: Set<String>? = null
+
+    /** O(1): called on every player recomposition. */
+    @Synchronized
+    fun contains(context: Context, mediaId: String): Boolean {
+        if (mediaId.isBlank()) return false
+        val set = ids ?: all(context).mapTo(HashSet()) { it.mediaId }.also { ids = it }
+        return mediaId in set
+    }
 
     @Synchronized
     fun add(context: Context, favorite: Favorite) {
@@ -92,8 +99,18 @@ object FavoriteStore {
         save(context, all(context).filter { it.mediaId != mediaId })
     }
 
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     private fun save(context: Context, list: List<Favorite>) {
         cache = list
+        ids = list.mapTo(HashSet()) { it.mediaId }
+        version.intValue++
+        // The file is written in the background, in order (the list in memory is the truth).
+        val app = context.applicationContext
+        writer.execute { write(app, list) }
+    }
+
+    private fun write(context: Context, list: List<Favorite>) {
         val array = JSONArray()
         list.forEach { f ->
             array.put(JSONObject().apply {
@@ -110,6 +127,5 @@ object FavoriteStore {
             tmp.writeText(array.toString())
             tmp.renameTo(target)
         }.onFailure { AppLog.log("收藏", "寫入失敗 " + (it.message ?: "")) }
-        version.intValue++
     }
 }

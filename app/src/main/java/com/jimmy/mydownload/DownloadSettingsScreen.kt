@@ -145,8 +145,7 @@ fun DownloadSettingsScreen(
             .verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)
     ) {
-        Text("設定", style = MaterialTheme.typography.headlineMedium,
-            color = Color.White, fontWeight = FontWeight.Bold)
+        Text("設定", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Card(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
             shape = RoundedCornerShape(20.dp)
@@ -211,9 +210,9 @@ fun DownloadSettingsScreen(
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("浮動膠囊（下載／下載管理／全螢幕）", style = MaterialTheme.typography.titleMedium,
+                Text("浮動膠囊", style = MaterialTheme.typography.titleMedium,
                     color = Color(0xFF27DBB3), fontWeight = FontWeight.Bold)
-                Text("播放影片時浮在畫面上的膠囊：綠色箭頭＝下載這部影片、影片庫圖示＝下載管理、右側＝全螢幕。拖曳可移動並記住位置（直向、橫向各自記）。下方的透明度套用在整顆膠囊，預覽會跟著變。",
+                Text("每一頁都會顯示：綠色箭頭＝下載正在播的影片、影片庫＝下載管理、紅心＝我的收藏、右側＝全螢幕。拖曳可移動，直向、橫向各自記住位置。",
                     color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall)
                 // Live preview of the pill at the chosen opacity.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -319,7 +318,7 @@ fun DownloadSettingsScreen(
                         }
                     }
                 }
-                Text("可選系統預設、每次詢問，或已安裝的播放器。此設定只用於下載完成的影片。",
+                Text("可選內建 My Player、系統預設、每次詢問，或已安裝的播放器。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
             }
         }
