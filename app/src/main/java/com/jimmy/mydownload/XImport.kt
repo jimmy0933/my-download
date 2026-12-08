@@ -61,8 +61,10 @@ internal object XImportCollector {
 
     /** Fetch every page of the timeline, following the bottom cursor. */
     private fun page(firstUrl: String, headers: Map<String, String>, op: String, gen: Int) {
-        var url = firstUrl
-        var pages = 0
+        // The captured request may already be a later page (X serves the first page from
+        // its cache and only asks for more on scroll): start from the top, without a cursor.
+        val startUrl = withCursor(firstUrl, null) ?: firstUrl
+        var url = startUrl
         var emptyPages = 0
         val usedCursors = HashSet<String>()
         try {
@@ -81,7 +83,7 @@ internal object XImportCollector {
                 if (emptyPages >= 3) break
                 val cursor = bottomCursor(json) ?: break
                 if (!usedCursors.add(cursor)) break
-                url = withCursor(firstUrl, cursor) ?: break
+                url = withCursor(startUrl, cursor) ?: break
                 Thread.sleep(700)
             }
         } catch (e: Exception) {
@@ -108,10 +110,10 @@ internal object XImportCollector {
         }
     }
 
-    private fun withCursor(url: String, cursor: String): String? = runCatching {
+    private fun withCursor(url: String, cursor: String?): String? = runCatching {
         val uri = android.net.Uri.parse(url)
         val variables = JSONObject(uri.getQueryParameter("variables") ?: return null)
-        variables.put("cursor", cursor)
+        if (cursor == null) variables.remove("cursor") else variables.put("cursor", cursor)
         val builder = uri.buildUpon().clearQuery()
         uri.queryParameterNames.forEach { name ->
             builder.appendQueryParameter(name,

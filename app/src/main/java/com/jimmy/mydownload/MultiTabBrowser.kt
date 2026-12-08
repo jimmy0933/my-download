@@ -3894,6 +3894,10 @@ fun MultiTabBrowser(
             else "背景匯入中… 已加入 " + importRun[2] + " 部（找到 " + importRun[1] + "）"
         // X's own list request was captured: the page can go back to where it was.
         if (!XImportCollector.waitingForRequest) restoreMainTab()
+        // X shows the first page from its cache; scrolling makes it ask for the next page,
+        // which is enough to learn its request.
+        else if (ticks >= 2) currentWebView()?.evaluateJavascript(
+            "window.scrollBy(0,innerHeight*2)", null)
         when {
             XImportCollector.done -> finishImport(run, false)
             XImportCollector.waitingForRequest && ticks == 15 -> {
