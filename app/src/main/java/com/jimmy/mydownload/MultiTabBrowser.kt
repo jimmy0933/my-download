@@ -3352,6 +3352,7 @@ fun MultiTabBrowser(
             ): WebResourceResponse? {
                 if (request == null) return null
                 val resource = request.url.toString()
+                if (XImportCollector.active) XImportCollector.onRequest(request)
                 if (BrowserVideoDiscovery.kind(resource) != null &&
                     !AdPageFilter.blocks(resource)) {
                     // WebView invokes interception off the UI thread. Only store
@@ -3854,40 +3855,26 @@ fun MultiTabBrowser(
     fun finishImport(web: WebView, run: Int, stopped: Boolean) {
         if (importRun[0] != run) return
         importRun[0]++
-        web.evaluateJavascript(X_IMPORT_RESULT_JS) { raw ->
-            val list = runCatching {
-                val array = JSONArray(JSONArray("[" + raw + "]").getString(0))
-                val now = System.currentTimeMillis()
-                (0 until array.length()).map { i ->
-                    val j = array.getJSONObject(i)
-                    Favorite(
-                        mediaId = j.optString("id"), postUrl = j.optString("post"),
-                        handle = j.optString("h"), avatar = j.optString("a"),
-                        video = j.optString("v"), audio = null,
-                        fallbackVideo = j.optString("f").ifBlank { null }, fallbackAudio = null,
-                        addedAt = now - i // keep X's order (newest first) when sorted by time
-                    )
-                }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
-            }.getOrElse { emptyList() }
-            val added = FavoriteStore.addAllAtEnd(context, list)
-            importStatus = null
-            AppLog.log("收藏", "從 X 匯入：找到 " + list.size + " 部，新增 " + added +
-                (if (stopped) "（手動停止）" else ""))
-            Toast.makeText(context,
-                if (list.isEmpty()) "沒有找到影片。請確認已登入 X，並開啟該清單後再試一次。"
-                else "匯入完成：找到 " + list.size + " 部，新增 " + added + " 部（已存在的略過）",
-                Toast.LENGTH_LONG).show()
-        }
+        val now = System.currentTimeMillis()
+        // Keep X's order (newest first) when the list is sorted by time.
+        val list = XImportCollector.stop().mapIndexed { i, f -> f.copy(addedAt = now - i) }
+        val added = FavoriteStore.addAllAtEnd(context, list)
+        importStatus = null
+        AppLog.log("收藏", "從 X 匯入：找到 " + list.size + " 部，新增 " + added +
+            " 回應=" + XImportCollector.responses + (if (stopped) "（手動停止）" else ""))
+        Toast.makeText(context,
+            if (list.isEmpty()) "沒有找到影片。請確認已登入 X，並把診斷記錄的「收藏」行傳給開發者。"
+            else "匯入完成：找到 " + list.size + " 部，新增 " + added + " 部（已存在的略過）",
+            Toast.LENGTH_LONG).show()
     }
 
     fun importStep(web: WebView, run: Int, round: Int, still: Int, last: String, retried: Boolean) {
         if (importRun[0] != run) return
-        web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
         web.evaluateJavascript(X_IMPORT_STEP_JS) { raw ->
             if (importRun[0] != run) return@evaluateJavascript
             val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
-            val n = json?.optInt("n") ?: 0
-            val responses = json?.optInt("r") ?: 0
+            val n = XImportCollector.count()
+            val responses = XImportCollector.responses
             val atEnd = json != null && json.optInt("y") >= json.optInt("h") - 8
             val key = n.toString() + "/" + json?.optInt("h")
             importStatus = "正在從 X 匯入… 已找到 " + n + " 部影片"
@@ -3918,13 +3905,14 @@ fun MultiTabBrowser(
         val run = ++importRun[0]
         importStatus = "正在開啟 X 清單…"
         AppLog.log("收藏", "開始從 X 匯入 " + path)
-        web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
+        XImportCollector.start()
+        // Leave the list first so X really requests it again (not from its cache).
+        spaNavigate("/home")
         host.postDelayed({
             if (importRun[0] != run) return@postDelayed
-            web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
             spaNavigate(path)
             host.postDelayed({ importStep(web, run, 0, 0, "", false) }, 3_000L)
-        }, 400L)
+        }, 1_500L)
     }
 
     LaunchedEffect(importRequest) {
