@@ -485,6 +485,15 @@ class DownloadService : Service() {
         // Older releases reached 96% after all segments were downloaded, but
         // accidentally reset checkpoint and byte count. Preserve and finalize
         // that local file instead of truncating it and re-downloading everything.
+        // A resume after "MP4 done, saving failed" (e.g. folder full): just save that MP4.
+        val builtMp4 = File(partial.parentFile, item.id.toString() + ".mp4")
+        if (item.readyToFinalize && !partial.isFile && builtMp4.isFile && builtMp4.length() > 0L) {
+            verifyMp4(builtMp4)
+            requireSpace(builtMp4.length() + 32L * 1024L * 1024L, "儲存影片")
+            AppLog.log("合併", "使用已建立的 MP4 繼續儲存 " + Mp4Ranges.label(builtMp4.length()))
+            finish(item, builtMp4, "mp4", "video/mp4")
+            return
+        }
         val legacyCompleted = item.progress >= 96 && item.checkpoint == 0 &&
             partial.isFile && partial.length() > 0L
         if ((item.readyToFinalize || legacyCompleted) && partial.isFile && partial.length() > 0L) {
@@ -725,8 +734,11 @@ class DownloadService : Service() {
         if (!item.autoRepairMp4 && audio == null) {
             requireSpace(partial.length() + 64L * 1024L * 1024L, "儲存影片")
         } else {
+            // The MP4 is written next to the source (~source + audio); the source and audio
+            // are then deleted BEFORE the copy to the download folder, so about one extra
+            // copy is needed, not two (a 900MB clip used to ask for ~1.9GB free).
             requireSpace(
-                partial.length() * 2L + (audio?.length() ?: 0L) + 64L * 1024L * 1024L,
+                partial.length() + (audio?.length() ?: 0L) + 64L * 1024L * 1024L,
                 "整理並儲存影片"
             )
         }
@@ -796,10 +808,12 @@ class DownloadService : Service() {
                     "注意：這個來源沒有找到獨立的音訊來源，影片可能沒有聲音。請改選有「畫質＋HLS」的完整來源重新偵測。"
                 else -> "警告：音訊檔遺失，影片沒有聲音，請重新下載。"
             }
-            finish(item, mp4, "mp4", "video/mp4", audioNote)
+            // The MP4 is verified: free the source + audio first so the copy to the
+            // download folder fits. If saving fails, a resume finds this MP4 and only saves.
             partial.delete()
-            mp4.delete()
             audioFile(item.id).delete()
+            finish(item, mp4, "mp4", "video/mp4", audioNote)
+            mp4.delete()
         } else {
             mp4.delete()
             try {
