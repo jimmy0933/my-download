@@ -78,7 +78,8 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
             onFavorite = {
                 FavoriteStore.remove(context, current.mediaId)
                 AppLog.log("收藏", "移出我的收藏 " + current.mediaId)
-                Toast.makeText(context, "已移出我的收藏（X 的喜歡、書籤不變）", Toast.LENGTH_SHORT).show()
+                XActions.unlikeAndUnbookmark(current.postUrl, userAgent)
+                Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤", Toast.LENGTH_SHORT).show()
                 // The next item slides into this index; past the end -> back to the list.
                 if (playing >= favorites.size - 1) playing = -1
             },
@@ -124,7 +125,7 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
                             tint = Color(0xFFB4C8D5))
                     }
                 }
-                Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出只移出這裡。",
+                Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出會同時取消 X 的喜歡＋書籤。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -155,6 +156,8 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
                     onClick = {
                         FavoriteStore.remove(context, favorite.mediaId)
                         AppLog.log("收藏", "移出我的收藏 " + favorite.mediaId)
+                        XActions.unlikeAndUnbookmark(favorite.postUrl, userAgent)
+                        Toast.makeText(context, "已移出，並取消 X 的喜歡、書籤", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.align(Alignment.TopEnd).size(32.dp)
                 ) {
