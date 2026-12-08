@@ -2,7 +2,15 @@ package com.jimmy.mydownload
 
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Image
@@ -186,6 +194,13 @@ fun NativeXPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val swipe by rememberUpdatedState(onSwipe)
+    val haptic = LocalHapticFeedback.current
+    val currentStream by rememberUpdatedState(stream)
+    val isLoading by rememberUpdatedState(loading)
+    // Swipe feel: the picture follows the finger, slides out on a switch and the next
+    // clip fades in (the old clip's frame is never shown while the next one is found).
+    val dragY = remember { Animatable(0f) }
+    val videoAlpha = remember { Animatable(1f) }
     val failed by rememberUpdatedState(onFailed)
     val player = remember {
         // Start as soon as ~0.6s is buffered (default waits 2.5s) -> clips appear faster
@@ -312,12 +327,19 @@ fun NativeXPlayer(
         errorText = "這支影片沒有畫面，上下滑換下一支"
         failed()
     }
+    LaunchedEffect(stream, loading) {
+        if (!loading) {
+            dragY.snapTo(0f)
+            videoAlpha.animateTo(1f, tween(180))
+        }
+    }
     LaunchedEffect(player, stream) {
         while (isActive) {
             currentMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L } ?: 0L
             playing = player.playWhenReady
-            delay(250)
+            // Smooth timeline while it is on screen; cheap when hidden.
+            delay(if (controlsVisible) 100L else 400L)
         }
     }
     LaunchedEffect(stream, controlsVisible, interaction) {
@@ -348,7 +370,8 @@ fun NativeXPlayer(
             update = { it.player = player },
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 scaleX = zoom; scaleY = zoom
-                translationX = translation.x; translationY = translation.y
+                translationX = translation.x; translationY = translation.y + dragY.value
+                alpha = videoAlpha.value
             }
         )
         // One finger vertical: next/previous clip. Horizontal: scrub. Two fingers: zoom.
@@ -392,6 +415,11 @@ fun NativeXPlayer(
                                 player.seekTo(target)
                                 currentMs = target
                                 pointer.consume()
+                            } else if (!transformed && zoom <= 1.01f &&
+                                abs(dy) > threshold && abs(dy) > abs(dx) * 1.2f) {
+                                val follow = dy * .55f
+                                scope.launch { dragY.snapTo(follow) }
+                                pointer.consume()
                             } else if (zoom > 1.01f) {
                                 translation = boundedPan(translation + Offset(0f, delta.y),
                                     zoom, size.width.toFloat(), size.height.toFloat())
@@ -404,13 +432,28 @@ fun NativeXPlayer(
                 val tapLimit = with(density) { 10.dp.toPx() }
                 val verticalLimit = with(density) { 85.dp.toPx() }
                 val isTap = !transformed && !wasSeek && abs(dx) < tapLimit && abs(dy) < tapLimit
+                var switched = false
                 if (!transformed && !wasSeek && zoom <= 1.01f &&
                     abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
                     val direction = if (dy < 0) 1 else -1
+                    switched = true
                     player.pause()
                     switchHint = direction
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     swipe(direction)
+                    val before = currentStream
+                    val height = size.height.toFloat()
+                    scope.launch {
+                        launch { videoAlpha.animateTo(0f, tween(160)) }
+                        dragY.animateTo(-direction * height * .35f, tween(160))
+                        // Nothing came (end of list...): bring the current clip back.
+                        delay(2_500L)
+                        if (currentStream === before && !isLoading) {
+                            launch { videoAlpha.animateTo(1f, tween(180)) }
+                            dragY.animateTo(0f, tween(180))
+                        }
+                    }
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
                     // Play / pause only for a tap in the screen's centre box (middle half across,
@@ -456,6 +499,10 @@ fun NativeXPlayer(
                     pendingTap?.cancel(); pendingTap = null
                     lastTapTime = -1; lastTapSide = 0
                 }
+                // A vertical drag that did not switch: spring back.
+                if (!switched && dragY.targetValue != 0f) {
+                    scope.launch { dragY.animateTo(0f, tween(160)) }
+                }
             }
         })
         switchHint?.let { direction ->
@@ -486,10 +533,11 @@ fun NativeXPlayer(
         }
         // The author's avatar, as on X's viewer: tap opens the author's profile.
         if (avatarUrl != null) {
+            val avatarBottom by animateDpAsState(
+                (if (controlsVisible) 128 else 40).dp + timelineLift.dp, label = "avatar")
             Box(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(start = 14.dp,
-                        bottom = (if (controlsVisible) 128 else 40).dp + timelineLift.dp)
+                    .padding(start = 14.dp, bottom = avatarBottom)
                     .size(46.dp)
                     .background(Color(0x55000000), CircleShape)
                     .pointerInput(Unit) { detectTapGestures(onTap = { onAvatar() }) },
@@ -537,9 +585,13 @@ fun NativeXPlayer(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
-        if (controlsVisible) {
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(tween(150)), exit = fadeOut(tween(250)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
             Column(
-                Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                Modifier.fillMaxWidth()
                     .padding(horizontal = if (isLandscape) 8.dp else 10.dp)
                     .padding(top = 2.dp,
                         bottom = (if (isLandscape) 6 else 10).dp + timelineLift.dp),
@@ -614,19 +666,26 @@ private fun boundedPan(pan: Offset, zoom: Float, width: Float, height: Float): O
     return Offset(pan.x.coerceIn(-dx, dx), pan.y.coerceIn(-dy, dy))
 }
 
+/** Recently shown avatars, so swiping back to an author shows the picture at once. */
+private object AvatarCache {
+    private val map = android.util.LruCache<String, ImageBitmap>(48)
+    fun get(url: String): ImageBitmap? = if (url.isBlank()) null else map.get(url)
+    fun put(url: String, image: ImageBitmap) { map.put(url, image) }
+}
+
 /** Small network image (the author's avatar) without an image library. */
 @Composable
 private fun RemoteAvatar(url: String, modifier: Modifier) {
-    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(url) { mutableStateOf(AvatarCache.get(url)) }
     LaunchedEffect(url) {
-        if (url.isBlank()) return@LaunchedEffect
+        if (url.isBlank() || bitmap != null) return@LaunchedEffect
         bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 java.net.URL(url).openStream().use { input ->
                     android.graphics.BitmapFactory.decodeStream(input)?.asImageBitmap()
                 }
             }.getOrNull()
-        }
+        }?.also { AvatarCache.put(url, it) }
     }
     val image = bitmap
     if (image != null) {
