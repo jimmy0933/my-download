@@ -401,3 +401,4 @@
 - 收藏清單改為 3 欄影片預覽格（`FavoriteThumbs`）：優先用 X 的 `media_url_https` 海報（name=small），沒有就用 MediaMetadataRetriever 從 mp4 取 1 秒畫格；存 `cacheDir/fav_thumbs`。
 - `Favorite.thumb` 新欄位；重新匯入會替舊項目補上預覽圖。
 - 匯入分頁：游標也接受 `cursor_type`、cursor-bottom 底下任意 `value`、原始文字搜尋；找不到時記錄「沒有下一頁游標」與片段。
+- 收藏清單右上角可切換 3 欄 / 單排（記在 favorites_ui.columns）。
