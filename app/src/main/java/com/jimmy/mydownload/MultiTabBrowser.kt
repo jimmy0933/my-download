@@ -2580,7 +2580,11 @@ fun MultiTabBrowser(
     onDownload: (String) -> Unit,
     onDetectedVideos: (List<StreamChoice>) -> Unit,
     onDownloads: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onFavorites: () -> Unit = {},
+    /** An X path (e.g. "/handle") to open in the main tab, from 我的收藏. */
+    openRequest: String? = null,
+    onOpenHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -2591,6 +2595,7 @@ fun MultiTabBrowser(
     val currentDetectedVideos by rememberUpdatedState(onDetectedVideos)
     val currentDownloads by rememberUpdatedState(onDownloads)
     val currentSettings by rememberUpdatedState(onSettings)
+    val currentFavorites by rememberUpdatedState(onFavorites)
     val blockAds by rememberUpdatedState(adBlockEnabled)
     val currentXOptions by rememberUpdatedState(xDisplayOptions)
     var floatingDownloadPosition by remember(context) {
@@ -3838,6 +3843,12 @@ fun MultiTabBrowser(
         } else navigate(normalized)
     }
 
+    LaunchedEffect(openRequest) {
+        val path = openRequest ?: return@LaunchedEffect
+        onOpenHandled()
+        if (tabs.isNotEmpty()) openMainPath(path)
+    }
+
     DisposableEffect(context, host) {
         onDispose {
             webViews.values.toList().forEach { web ->
@@ -4180,6 +4191,13 @@ fun MultiTabBrowser(
                     modifier = Modifier.size(24.dp))
             }
             IconButton(
+                onClick = { currentFavorites() },
+                modifier = Modifier.size(46.dp)
+            ) {
+                Icon(Icons.Default.Star, "我的收藏",
+                    tint = Color(0xFFFFC83D), modifier = Modifier.size(24.dp))
+            }
+            IconButton(
                 onClick = { currentDownloads() },
                 modifier = Modifier.size(46.dp)
             ) {
@@ -4236,6 +4254,45 @@ fun MultiTabBrowser(
                         loading = nativeEntry.pageUrl != selected.url,
                         liked = nativeLiked[selected.id],
                         bookmarked = nativeBookmarked[selected.id],
+                        favorite = run {
+                            FavoriteStore.version.intValue
+                            FavoriteStore.contains(context, nativeEntry.mediaId)
+                        },
+                        onFavorite = {
+                            val entry = nativeStreams[nativeTab.id]
+                            if (entry != null && entry.pageUrl == nativeTab.url) {
+                                if (FavoriteStore.contains(context, entry.mediaId)) {
+                                    FavoriteStore.remove(context, entry.mediaId)
+                                    AppLog.log("收藏", "移出我的收藏 " + entry.mediaId)
+                                    Toast.makeText(context, "已移出我的收藏（X 的喜歡、書籤不變）",
+                                        Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val avatar = nativeAvatar[nativeTab.id]
+                                    FavoriteStore.add(context, Favorite(
+                                        mediaId = entry.mediaId,
+                                        postUrl = nativeTab.url.replace(
+                                            Regex("/(?:mediaviewer|video/\\d+|photo/\\d+)/?$", RegexOption.IGNORE_CASE), ""),
+                                        handle = avatar?.first.orEmpty(),
+                                        avatar = avatar?.second.orEmpty(),
+                                        video = entry.stream.video, audio = entry.stream.audio,
+                                        fallbackVideo = entry.stream.fallbackVideo,
+                                        fallbackAudio = entry.stream.fallbackAudio,
+                                        addedAt = System.currentTimeMillis()
+                                    ))
+                                    AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
+                                        " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
+                                    // Also like + bookmark on X (only if not already on).
+                                    if (nativeLiked[nativeTab.id] != true) tapNativeAction(nativeTab, "like")
+                                    if (nativeBookmarked[nativeTab.id] != true) {
+                                        host.postDelayed({
+                                            if (nativeTab.url == entry.pageUrl) tapNativeAction(nativeTab, "bm")
+                                        }, 1_300L)
+                                    }
+                                    Toast.makeText(context, "已加入我的收藏，並在 X 按喜歡＋書籤",
+                                        Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                         onLike = { tapNativeAction(nativeTab, "like") },
                         onBookmark = { tapNativeAction(nativeTab, "bm") },
                         avatarUrl = nativeAvatar[selected.id]?.second,
