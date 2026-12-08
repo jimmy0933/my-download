@@ -62,7 +62,9 @@ fun DownloadSettingsScreen(
     xDisplayOptions: XDisplayOptions,
     onXDisplayChange: (XDisplayOptions) -> Unit,
     downloadButtonOpacityPercent: Int,
-    onDownloadButtonOpacityChange: (Int) -> Unit
+    onDownloadButtonOpacityChange: (Int) -> Unit,
+    /** Import an X list ("/i/history" bookmarks, "/i/history/likes" likes) into 我的收藏. */
+    onImportX: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var folder by remember { mutableStateOf(DownloadSettings.folderLabel(context)) }
@@ -391,6 +393,19 @@ fun DownloadSettingsScreen(
                     hidden = xDisplayOptions.hideShare,
                     onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(hideShare = it)) }
                 )
+                HorizontalDivider(color = Color(0xFF304458))
+                Text("我的收藏", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold)
+                Text("把 X 上已按書籤或喜歡的影片，一次加到「我的收藏」。會切到瀏覽頁開啟該清單並自動往下捲到底，找到的影片依原順序加入（已存在的略過）。影片多時需要幾分鐘，可隨時按「停止並儲存」。",
+                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { onImportX("/i/history") }, modifier = Modifier.weight(1f)) {
+                        Text("匯入 X 書籤")
+                    }
+                    OutlinedButton(onClick = { onImportX("/i/history/likes") }, modifier = Modifier.weight(1f)) {
+                        Text("匯入 X 喜歡")
+                    }
+                }
                 HorizontalDivider(color = Color(0xFF304458))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)

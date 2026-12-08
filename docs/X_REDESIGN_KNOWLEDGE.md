@@ -384,3 +384,10 @@
 - 內建播放器右側最上方 ☆：加入 → 存到我的收藏，並在 X 按喜歡（若未喜歡）＋ 1.3 秒後按書籤（若未加入）；再按 → 只移出我的收藏，X 不動。
 - 底部列與瀏覽器工具列多「我的收藏」。清單點一則直接用存下的串流播放（不經 X 網頁），上下滑依清單順序；頭像 → 在主分頁開作者主頁（openRequest → openMainPath）。
 - 風險：X 若讓串流網址失效，舊收藏會顯示「無法播放」。
+
+## 從 X 匯入書籤／喜歡到我的收藏（v383+）
+- 設定 →「我的收藏」→ 匯入 X 書籤（/i/history）／匯入 X 喜歡（/i/history/likes）。
+- 做法：在主分頁裝 X_IMPORT_HOOK_JS（只讀 fetch/XHR 的 /graphql/ 回應，排除 Home/TweetDetail/Search），SPA 導到清單，每秒捲 1.5 個螢幕；資料不再增加且到底 8 次 → 結束。
+- 從 JSON 找 rest_id+legacy+core.user_results 的貼文，取 extended_entities.media 的 video_info：最高位元率 MP4（含聲音）為主、m3u8 為備用；mediaId=media.id_str（與內建播放器的 amplify_video/<id> 一致）。作者：user.core.screen_name / legacy.screen_name，頭像：avatar.image_url / profile_image_url_https。
+- 8 輪仍攔不到任何回應（X 用了快取）→ 先導到 /home 再回清單一次。
+- cdn.syndication.twimg.com 對敏感內容回 TweetTombstone，不能用。
