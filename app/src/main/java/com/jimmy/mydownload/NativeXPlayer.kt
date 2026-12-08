@@ -297,8 +297,12 @@ fun NativeXPlayer(
                 .setUpstreamDataSourceFactory(http)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         else http
+        // Downloaded videos (content:// / file://) are read directly, not cached.
+        val local = androidx.media3.datasource.DefaultDataSource.Factory(context, http)
         fun source(url: String): MediaSource {
             val item = MediaItem.fromUri(url)
+            if (!url.startsWith("http", ignoreCase = true))
+                return ProgressiveMediaSource.Factory(local).createMediaSource(item)
             return if (url.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
                 HlsMediaSource.Factory(factory).createMediaSource(item)
             else ProgressiveMediaSource.Factory(factory).createMediaSource(item)

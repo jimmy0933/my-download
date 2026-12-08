@@ -16,6 +16,8 @@ data class VideoPlayerOption(val id: String, val title: String)
 object VideoPlayerApps {
     const val SYSTEM = ""
     const val ASK_EVERY_TIME = "__ask_each_time__"
+    /** The app's own player for downloads: up/down swipes go through the download list. */
+    const val BUILT_IN_LOCAL = "__built_in__"
 
     fun installed(context: Context): List<VideoPlayerOption> {
         val manager = context.packageManager
@@ -41,6 +43,7 @@ object VideoPlayerApps {
 
     fun options(context: Context): List<VideoPlayerOption> =
         listOf(
+            VideoPlayerOption(BUILT_IN_LOCAL, "內建 My Player（可上下滑換片）"),
             VideoPlayerOption(SYSTEM, "系統預設播放器"),
             VideoPlayerOption(ASK_EVERY_TIME, "每次詢問使用哪個播放器")
         ) + installed(context)

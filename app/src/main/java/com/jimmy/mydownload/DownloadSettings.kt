@@ -159,7 +159,7 @@ object DownloadSettings {
     /** Empty string = system default; other IDs are installed app package names. */
     fun videoPlayer(context: Context): String =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .getString(VIDEO_PLAYER, VideoPlayerApps.SYSTEM).orEmpty()
+            .getString(VIDEO_PLAYER, VideoPlayerApps.BUILT_IN_LOCAL).orEmpty()
 
     /** X clips opened from a list (native mode): "" = the app's built-in player. */
     fun streamPlayer(context: Context): String =
