@@ -24,7 +24,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -99,7 +99,7 @@ internal fun AppTopBar(
         BarButton(Icons.Default.Home, "X 首頁", tint = BarGreen, onClick = onHome)
         BarButton(Icons.Default.Bookmark, "X 收藏", tint = BarGreen, onClick = onBookmarks)
         BarButton(Icons.Default.Refresh, "重新整理", onClick = onRefresh)
-        BarButton(Icons.Default.Star, "我的收藏", selected = page == 3,
+        BarButton(Icons.Default.Collections, "我的收藏", selected = page == 3,
             tint = Color(0xFFFFC83D), onClick = onFavorites)
         BarButton(Icons.Default.VideoLibrary, "下載管理", selected = page == 1,
             tint = BarGreen, onClick = onDownloads)

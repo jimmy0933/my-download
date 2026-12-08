@@ -72,7 +72,11 @@ fun FavoritesScreen(
 
     val current = favorites.getOrNull(playing)
     ImmersiveWhile(current != null && isLandscapeScreen())
-    androidx.compose.runtime.LaunchedEffect(current) { onPlaying(current) }
+    androidx.compose.runtime.LaunchedEffect(current) {
+        onPlaying(current)
+        // The last clip was removed (heart in the pill): back to the list.
+        if (current == null && playing >= 0) playing = -1
+    }
     if (current != null) {
         BackHandler { playing = -1 }
         NativeXPlayer(
@@ -80,15 +84,6 @@ fun FavoritesScreen(
             userAgent = userAgent,
             modifier = Modifier.fillMaxSize(),
             timelineLift = DownloadSettings.xDisplayOptions(context).nativeTimelineLift,
-            favorite = true,
-            onFavorite = {
-                FavoriteStore.remove(context, current.mediaId)
-                AppLog.log("收藏", "移出我的收藏 " + current.mediaId)
-                XActions.unlikeAndUnbookmark(current.postUrl, userAgent)
-                Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤", Toast.LENGTH_SHORT).show()
-                // The next item slides into this index; past the end -> back to the list.
-                if (playing >= favorites.size - 1) playing = -1
-            },
             avatarUrl = current.avatar.ifBlank { null },
             onAvatar = {
                 if (current.handle.isNotBlank()) {
