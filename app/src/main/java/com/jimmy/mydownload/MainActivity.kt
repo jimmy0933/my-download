@@ -532,7 +532,18 @@ fun RootScreen(shared: String) {
                             onDownload = { playingFavorite?.let { downloadFavorite(it) } },
                             onFullscreen = {},
                             onManager = { tab = 1 },
-                            onFavorites = { tab = 3 }
+                            onFavorites = { tab = 3 },
+                            // Playing in 我的收藏: the heart removes the clip (the next one slides in).
+                            favorite = if (tab == 3 && playingFavorite != null) true else null,
+                            onFavorite = {
+                                playingFavorite?.let { f ->
+                                    FavoriteStore.remove(context, f.mediaId)
+                                    AppLog.log("收藏", "移出我的收藏 " + f.mediaId)
+                                    XActions.unlikeAndUnbookmark(f.postUrl, defaultUserAgent)
+                                    android.widget.Toast.makeText(context,
+                                        "已移出我的收藏，並取消 X 的喜歡、書籤", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         )
                     }
                 }

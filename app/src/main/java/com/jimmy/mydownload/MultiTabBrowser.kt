@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Layers
@@ -62,6 +64,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
@@ -114,6 +117,9 @@ internal fun BoxScope.MovableVideoControls(
     showManager: Boolean = false,
     showFavorites: Boolean = false,
     onFavorites: () -> Unit = {},
+    /** null: nothing playing; else whether the clip on screen is in 我的收藏 (heart toggle). */
+    favorite: Boolean? = null,
+    onFavorite: () -> Unit = {},
     onMove: (FloatingDownloadPosition) -> Unit,
     onMoveFinished: (FloatingDownloadPosition) -> Unit,
     onDownload: () -> Unit,
@@ -187,11 +193,27 @@ internal fun BoxScope.MovableVideoControls(
                     modifier = Modifier.size(25.dp))
             }
         }
+        if (favorite != null) {
+            // Add / remove the clip on screen (a heart that fills in, with a small pop).
+            val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+            LaunchedEffect(favorite) {
+                pop.snapTo(0.7f)
+                pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 500f))
+            }
+            IconButton(onClick = onFavorite, modifier = Modifier.size(46.dp)) {
+                Icon(
+                    if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
+                    tint = if (favorite) Color(0xFFFF4F79) else Color(0xFFFFB3C4),
+                    modifier = Modifier.size(26.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                )
+            }
+        }
         if (showFavorites) {
-            // Opens the 我的收藏 page.
+            // Opens the 我的收藏 page (a gallery, not a heart: the heart adds/removes).
             IconButton(onClick = onFavorites, modifier = Modifier.size(46.dp)) {
-                Icon(Icons.Default.Favorite, contentDescription = "我的收藏",
-                    tint = Color(0xFFFF5C7A), modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.Collections, contentDescription = "我的收藏",
+                    tint = Color(0xFFFFC83D), modifier = Modifier.size(25.dp))
             }
         }
         if (showManager) {
@@ -4389,11 +4411,8 @@ fun MultiTabBrowser(
                         // Only the 我的收藏 ☆; X's own like/bookmark buttons are not shown.
                         liked = null,
                         bookmarked = null,
-                        favorite = run {
-                            FavoriteStore.version.intValue
-                            FavoriteStore.contains(context, nativeEntry.mediaId)
-                        },
-                        onFavorite = { toggleNativeFavorite(nativeTab) },
+                        // Add/remove lives in the floating pill (heart).
+                        favorite = null,
                         onLike = { tapNativeAction(nativeTab, "like") },
                         onBookmark = { tapNativeAction(nativeTab, "bm") },
                         avatarUrl = nativeAvatar[selected.id]?.second,
@@ -4584,6 +4603,11 @@ fun MultiTabBrowser(
                     showManager = true,
                     showFavorites = true,
                     onFavorites = { currentFavorites() },
+                    favorite = pillEntry?.let {
+                        FavoriteStore.version.intValue
+                        FavoriteStore.contains(context, it.mediaId)
+                    },
+                    onFavorite = { toggleNativeFavorite(selected) },
                     onMove = { moved ->
                         if (landscape) fullscreenLandscapePosition = moved
                         else fullscreenPortraitPosition = moved
