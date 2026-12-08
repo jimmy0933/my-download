@@ -81,10 +81,16 @@ internal object XImportCollector {
                 AppLog.log("收藏", "匯入：" + op + " 第 " + pages + " 頁 +" + added + "（共 " + count() + "）")
                 if (pages == 1 && added == 0) describe(body)
                 emptyPages = if (added == 0) emptyPages + 1 else 0
-                if (emptyPages >= 3) break
-                val cursor = bottomCursor(json) ?: break
-                if (!usedCursors.add(cursor)) break
-                url = withCursor(startUrl, cursor) ?: break
+                if (emptyPages >= 3) { AppLog.log("收藏", "匯入：連續 3 頁沒有影片，結束"); break }
+                val cursor = bottomCursor(json) ?: bottomCursorText(body)
+                if (cursor == null) {
+                    AppLog.log("收藏", "匯入：第 " + pages + " 頁沒有下一頁游標 " + cursorHint(body))
+                    break
+                }
+                if (!usedCursors.add(cursor)) { AppLog.log("收藏", "匯入：游標重複，結束"); break }
+                url = withCursor(startUrl, cursor) ?: run {
+                    AppLog.log("收藏", "匯入：無法組下一頁網址"); null
+                } ?: break
                 Thread.sleep(700)
             }
         } catch (e: Exception) {
@@ -127,16 +133,47 @@ internal object XImportCollector {
         when (o) {
             is JSONArray -> for (i in 0 until o.length()) bottomCursor(o.opt(i))?.let { return it }
             is JSONObject -> {
-                if (o.optString("cursorType").equals("Bottom", true) && o.optString("value").isNotBlank())
+                val type = o.optString("cursorType").ifBlank { o.optString("cursor_type") }
+                if (type.equals("Bottom", true) && o.optString("value").isNotBlank())
                     return o.optString("value")
                 if (o.optString("entryId").startsWith("cursor-bottom")) {
-                    o.optJSONObject("content")?.optString("value")?.takeIf { it.isNotBlank() }?.let { return it }
+                    anyValue(o.opt("content"), 0)?.let { return it }
                 }
                 val keys = o.keys()
                 while (keys.hasNext()) bottomCursor(o.opt(keys.next()))?.let { return it }
             }
         }
         return null
+    }
+
+    private fun anyValue(o: Any?, depth: Int): String? {
+        if (depth > 6) return null
+        when (o) {
+            is JSONArray -> for (i in 0 until o.length()) anyValue(o.opt(i), depth + 1)?.let { return it }
+            is JSONObject -> {
+                o.optString("value").takeIf { it.isNotBlank() }?.let { return it }
+                val keys = o.keys()
+                while (keys.hasNext()) anyValue(o.opt(keys.next()), depth + 1)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** Last resort: the "value" right after a bottom-cursor marker in the raw text. */
+    private fun bottomCursorText(body: String): String? {
+        val value = Regex("\"value\"\\s*:\\s*\"([^\"]{8,})\"")
+        val entry = body.indexOf("cursor-bottom")
+        if (entry >= 0) value.find(body.substring(entry, (entry + 800).coerceAtMost(body.length)))
+            ?.let { return it.groupValues[1] }
+        val bottom = body.indexOf("\"Bottom\"")
+        if (bottom < 0) return null
+        return value.findAll(body.substring((bottom - 800).coerceAtLeast(0), bottom)).lastOrNull()?.groupValues?.get(1)
+    }
+
+    private fun cursorHint(body: String): String {
+        val at = body.indexOf("cursor", ignoreCase = true)
+        return "長度=" + body.length + " cursor=" + Regex("cursor", RegexOption.IGNORE_CASE).findAll(body).count() +
+            (if (at >= 0) " 片段=" + body.substring((at - 150).coerceAtLeast(0), (at + 250).coerceAtMost(body.length)) else "")
     }
 
     private class Ctx(val restId: String, val handle: String, val avatar: String)
@@ -207,7 +244,8 @@ internal object XImportCollector {
                 mediaId = id,
                 postUrl = "https://x.com/" + ctx.handle.ifBlank { "i" } + "/status/" + ctx.restId,
                 handle = ctx.handle, avatar = ctx.avatar, video = video, audio = null,
-                fallbackVideo = if (mp4 != null) hls else null, fallbackAudio = null, addedAt = 0L
+                fallbackVideo = if (mp4 != null) hls else null, fallbackAudio = null, addedAt = 0L,
+                thumb = m.optString("media_url_https").ifBlank { m.optString("media_url") }
             )
         }
     }

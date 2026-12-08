@@ -16,7 +16,9 @@ data class Favorite(
     val audio: String?,
     val fallbackVideo: String?,
     val fallbackAudio: String?,
-    val addedAt: Long
+    val addedAt: Long,
+    /** Preview picture of the clip (X's poster image); blank -> a frame is taken from the video. */
+    val thumb: String = ""
 ) {
     val stream get() = NativeXStream(video, audio, fallbackVideo, fallbackAudio)
 }
@@ -47,7 +49,8 @@ object FavoriteStore {
                 audio = j.optString("audio").ifBlank { null },
                 fallbackVideo = j.optString("fallbackVideo").ifBlank { null },
                 fallbackAudio = j.optString("fallbackAudio").ifBlank { null },
-                addedAt = j.optLong("addedAt")
+                addedAt = j.optLong("addedAt"),
+                thumb = j.optString("thumb")
             )
         }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
     }.getOrDefault(emptyList()).also { cache = it }
@@ -66,7 +69,14 @@ object FavoriteStore {
         val existing = all(context)
         val have = existing.map { it.mediaId }.toHashSet()
         val fresh = list.filter { have.add(it.mediaId) }
-        if (fresh.isNotEmpty()) save(context, existing + fresh)
+        // Re-importing fills in the preview picture of clips saved before it was kept.
+        val thumbs = list.filter { it.thumb.isNotBlank() }.associate { it.mediaId to it.thumb }
+        var patched = false
+        val updated = existing.map { f ->
+            val t = thumbs[f.mediaId]
+            if (f.thumb.isBlank() && t != null) { patched = true; f.copy(thumb = t) } else f
+        }
+        if (fresh.isNotEmpty() || patched) save(context, updated + fresh)
         return fresh.size
     }
 
@@ -84,7 +94,7 @@ object FavoriteStore {
                 put("handle", f.handle); put("avatar", f.avatar)
                 put("video", f.video); put("audio", f.audio ?: "")
                 put("fallbackVideo", f.fallbackVideo ?: ""); put("fallbackAudio", f.fallbackAudio ?: "")
-                put("addedAt", f.addedAt)
+                put("addedAt", f.addedAt); put("thumb", f.thumb)
             })
         }
         runCatching {

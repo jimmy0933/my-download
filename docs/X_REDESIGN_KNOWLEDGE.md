@@ -396,3 +396,8 @@
 - 匯入改成背景：隱藏 WebView（放在 host 最底層）開清單，只為取得 X 自己的清單請求（op 含 Bookmark / Like），之後由 App 依 bottom cursor 自己翻頁（每頁間隔 0.7 秒），畫面不再捲動；上方半透明浮動字顯示進度。
 - v387+: 隱藏 WebView 實測 40 秒都沒發出清單請求 → 改回用主分頁短暫開清單（/home → 清單）取得 X 的請求，取得後主分頁回到原頁；之後背景依 cursor 翻頁。15 秒沒取得會再開一次。每秒把新找到的影片存進我的收藏（邊匯邊出現）。
 - v388+: SPA 進清單時 X 用快取顯示第一頁、不發請求（15 秒都等不到）。等待時每秒往下捲 2 個螢幕讓 X 請求下一頁；拿到請求後把 variables.cursor 拿掉，從第一頁開始自己翻。
+
+## 我的收藏：預覽圖 + 匯入分頁診斷
+- 收藏清單改為 3 欄影片預覽格（`FavoriteThumbs`）：優先用 X 的 `media_url_https` 海報（name=small），沒有就用 MediaMetadataRetriever 從 mp4 取 1 秒畫格；存 `cacheDir/fav_thumbs`。
+- `Favorite.thumb` 新欄位；重新匯入會替舊項目補上預覽圖。
+- 匯入分頁：游標也接受 `cursor_type`、cursor-bottom 底下任意 `value`、原始文字搜尋；找不到時記錄「沒有下一頁游標」與片段。

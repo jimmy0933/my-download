@@ -1,0 +1,102 @@
+package com.jimmy.mydownload
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import java.io.File
+import java.net.URL
+
+/**
+ * Preview pictures for 我的收藏: X's poster image when known, otherwise one frame taken
+ * from the mp4. Kept small on disk (cacheDir/fav_thumbs) and in memory.
+ */
+internal object FavoriteThumbs {
+    private val memory = android.util.LruCache<String, ImageBitmap>(80)
+    private val gate = java.util.concurrent.Semaphore(3)
+
+    fun cached(id: String): ImageBitmap? = memory.get(id)
+
+    fun load(context: Context, f: Favorite, userAgent: String): ImageBitmap? {
+        memory.get(f.mediaId)?.let { return it }
+        val dir = File(context.cacheDir, "fav_thumbs").apply { mkdirs() }
+        val file = File(dir, f.mediaId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg")
+        if (file.isFile) {
+            BitmapFactory.decodeFile(file.path)?.let { bmp ->
+                return bmp.asImageBitmap().also { memory.put(f.mediaId, it) }
+            }
+        }
+        gate.acquire()
+        val bitmap = try {
+            fromPoster(f.thumb) ?: fromVideo(f, userAgent)
+        } finally { gate.release() }
+        bitmap ?: return null
+        val scaled = scale(bitmap)
+        runCatching { file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) } }
+        return scaled.asImageBitmap().also { memory.put(f.mediaId, it) }
+    }
+
+    private fun fromPoster(url: String): Bitmap? {
+        if (url.isBlank()) return null
+        // X serves smaller renditions with name=small.
+        val small = if (url.contains("pbs.twimg.com") && !url.contains("?")) "$url?name=small" else url
+        return runCatching {
+            URL(small).openStream().use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+    }
+
+    private fun fromVideo(f: Favorite, userAgent: String): Bitmap? {
+        val source = listOfNotNull(f.video, f.fallbackVideo).firstOrNull { it.contains(".mp4") } ?: return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(source, if (userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to userAgent))
+            retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun scale(b: Bitmap): Bitmap {
+        val max = 480
+        val big = maxOf(b.width, b.height)
+        if (big <= max) return b
+        val r = max.toFloat() / big
+        return Bitmap.createScaledBitmap(b, (b.width * r).toInt().coerceAtLeast(1), (b.height * r).toInt().coerceAtLeast(1), true)
+    }
+}
+
+@Composable
+internal fun FavoriteThumb(favorite: Favorite, userAgent: String, modifier: Modifier) {
+    val context = LocalContext.current
+    var image by remember(favorite.mediaId, favorite.thumb) { mutableStateOf(FavoriteThumbs.cached(favorite.mediaId)) }
+    LaunchedEffect(favorite.mediaId, favorite.thumb) {
+        if (image != null) return@LaunchedEffect
+        image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { FavoriteThumbs.load(context, favorite, userAgent) }.getOrNull()
+        }
+    }
+    val current = image
+    if (current != null) {
+        Image(current, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    } else {
+        Box(modifier.background(Color(0xFF1B2D40)))
+    }
+}

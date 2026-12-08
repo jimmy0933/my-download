@@ -16,8 +16,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -91,13 +99,15 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
 
     BackHandler { onBack() }
     val dateFormat = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()) }
-    LazyColumn(
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize().background(Color(0xFF0B1826)),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item {
-            Column(Modifier.padding(bottom = 6.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
                 Text("我的收藏（" + favorites.size + "）",
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出只移出這裡。",
@@ -105,38 +115,37 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
             }
         }
         if (favorites.isEmpty()) {
-            item {
+            item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("還沒有收藏。播放影片時按右側的 ☆ 就會加入。", color = Color(0xFFB4C8D5),
                     modifier = Modifier.padding(top = 24.dp))
             }
         }
         itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
-            Row(
+            Box(
                 Modifier.fillMaxWidth()
-                    .background(Color(0xFF142333), RoundedCornerShape(14.dp))
+                    .aspectRatio(0.75f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF142333))
                     .clickable { playing = index }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (favorite.avatar.isNotBlank()) {
-                    RemoteAvatar(favorite.avatar, Modifier.size(42.dp))
-                } else {
-                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF27DBB3))
-                    }
+                FavoriteThumb(favorite, userAgent, Modifier.fillMaxSize())
+                Box(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else dateFormat.format(Date(favorite.addedAt)),
+                        color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else "影片",
-                        fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(dateFormat.format(Date(favorite.addedAt)),
-                        color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = {
-                    FavoriteStore.remove(context, favorite.mediaId)
-                    AppLog.log("收藏", "移出我的收藏 " + favorite.mediaId)
-                }) {
-                    Icon(Icons.Default.Delete, "移出收藏", tint = Color(0xFF9CAFC0))
+                IconButton(
+                    onClick = {
+                        FavoriteStore.remove(context, favorite.mediaId)
+                        AppLog.log("收藏", "移出我的收藏 " + favorite.mediaId)
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).size(32.dp)
+                ) {
+                    Icon(Icons.Default.Delete, "移出收藏", tint = Color(0xDDFFFFFF),
+                        modifier = Modifier.size(18.dp).background(Color(0x66000000), CircleShape).padding(2.dp))
                 }
             }
         }
