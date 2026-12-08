@@ -60,7 +60,7 @@ import java.util.Locale
 fun FavoritesScreen(
     onOpenProfile: (String) -> Unit,
     onBack: () -> Unit,
-    onPlayingChange: (Boolean) -> Unit = {}
+    onPlaying: (Favorite?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val version = FavoriteStore.version.intValue
@@ -72,7 +72,7 @@ fun FavoritesScreen(
 
     val current = favorites.getOrNull(playing)
     ImmersiveWhile(current != null && isLandscapeScreen())
-    androidx.compose.runtime.LaunchedEffect(current != null) { onPlayingChange(current != null) }
+    androidx.compose.runtime.LaunchedEffect(current) { onPlaying(current) }
     if (current != null) {
         BackHandler { playing = -1 }
         NativeXPlayer(
