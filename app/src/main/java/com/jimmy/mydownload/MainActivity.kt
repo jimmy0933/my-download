@@ -145,7 +145,8 @@ fun RootScreen(shared: String) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(if (shared.isNotBlank()) 1 else 0) }
-    var favoritesPlaying by remember { mutableStateOf(false) }
+    var playingFavorite by remember { mutableStateOf<Favorite?>(null) }
+    val favoritesPlaying = playingFavorite != null
     var playingDownload by rememberSaveable { mutableStateOf<Long?>(null) }
     val defaultUserAgent = remember {
         runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
@@ -238,6 +239,25 @@ fun RootScreen(shared: String) {
 
     // The whole completed download card uses the same playback and error
     // handling as the existing Play button.
+    /** Download the clip playing in 我的收藏 (saved stream, no X page needed). */
+    fun downloadFavorite(f: Favorite) {
+        val title = (if (f.handle.isNotBlank()) f.handle + "_" else "") + f.mediaId
+        val isHls = f.video.substringBefore('?').endsWith(".m3u8", true)
+        when {
+            !isHls -> showDownload(f.video)
+            f.audio.isNullOrBlank() -> showDownload(f.video)
+            else -> showDetectedChoices(listOfNotNull(
+                StreamChoice(title, "HLS", f.video, "hls", "https://x.com/", audioUrl = f.audio),
+                f.fallbackVideo?.takeIf { it != f.video }?.let { fb ->
+                    StreamChoice(title, "HLS（備用）", fb,
+                        if (fb.substringBefore('?').endsWith(".mp4", true)) "mp4" else "hls",
+                        "https://x.com/", audioUrl = f.fallbackAudio.orEmpty())
+                }
+            ))
+        }
+        AppLog.log("收藏", "下載我的收藏 " + f.mediaId)
+    }
+
     fun playDownloaded(item: DownloadRecord) {
         if (item.status != "完成") return
         if (DownloadSettings.videoPlayer(context) == VideoPlayerApps.BUILT_IN_LOCAL &&
@@ -279,6 +299,7 @@ fun RootScreen(shared: String) {
 
     LaunchedEffect(tab) {
         if (tab != 1) playingDownload = null
+        if (tab != 3) playingFavorite = null
         if (tab != 1) return@LaunchedEffect
         val missing = withContext(Dispatchers.IO) {
             DownloadStore.read(context)
@@ -347,7 +368,7 @@ fun RootScreen(shared: String) {
                 BackHandler(enabled = tab == 1 || tab == 2) { tab = 0 }
                 if (tab == 3) {
                     FavoritesScreen(
-                        onPlayingChange = { favoritesPlaying = it },
+                        onPlaying = { playingFavorite = it },
                         onOpenProfile = { path -> browserOpenRequest = path; tab = 0 },
                         onBack = { tab = 0 }
                     )
@@ -499,7 +520,7 @@ fun RootScreen(shared: String) {
                             opacityPercent = downloadButtonOpacityPercent,
                             position = pillPosition,
                             fullscreen = false,
-                            showDownload = false,
+                            showDownload = tab == 3 && playingFavorite != null,
                             showFullscreen = false,
                             showManager = true,
                             showFavorites = true,
@@ -508,7 +529,7 @@ fun RootScreen(shared: String) {
                                 pillPosition = it
                                 DownloadSettings.setFloatingFullscreenPosition(context, pillLandscape, it)
                             },
-                            onDownload = {},
+                            onDownload = { playingFavorite?.let { downloadFavorite(it) } },
                             onFullscreen = {},
                             onManager = { tab = 1 },
                             onFavorites = { tab = 3 }
