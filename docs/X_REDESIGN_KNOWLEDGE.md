@@ -414,3 +414,4 @@
 - 下載管理播放預設改用內建 My Player（`BUILT_IN_LOCAL`），上下滑依清單換下一部完成的影片；設定仍可選外部播放器。NativeXPlayer 對非 http 來源用 DefaultDataSource（不快取）。
 - 預覽圖修正：手動加入時只取網址含該影片 media ID 的封面（檢視頁含相鄰卡片）；快取鍵＝mediaId＋封面網址雜湊（`fav_thumbs2`），移除後再加入不會沿用舊圖；封面 ID 不符的舊資料改用影片畫格。
 - 我的收藏播放時，膠囊顯示下載鈕（`downloadFavorite`：mp4/主清單走 showDownload，分離音訊的 HLS 直接給選項）。
+- 橫向時播放器右側 ☆ 上移並離開右邊緣（避開系統返回/主畫面鈕）。
