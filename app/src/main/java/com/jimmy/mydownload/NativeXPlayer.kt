@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -180,6 +182,9 @@ fun NativeXPlayer(
     timelineLift: Int = 0,
     liked: Boolean? = null,
     bookmarked: Boolean? = null,
+    /** The app's own favourite ("我的收藏"); null hides the button. */
+    favorite: Boolean? = null,
+    onFavorite: () -> Unit = {},
     onLike: () -> Unit = {},
     onBookmark: () -> Unit = {},
     avatarUrl: String? = null,
@@ -551,6 +556,19 @@ fun NativeXPlayer(
             Modifier.align(Alignment.CenterEnd).padding(end = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (favorite != null) {
+                IconButton(
+                    onClick = onFavorite,
+                    modifier = Modifier.background(Color(0x55000000), CircleShape)
+                ) {
+                    Icon(
+                        if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
+                        contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
+                        tint = if (favorite) Color(0xFFFFC83D) else Color.White
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
             if (liked != null) {
                 IconButton(
                     onClick = onLike,
@@ -675,7 +693,7 @@ private object AvatarCache {
 
 /** Small network image (the author's avatar) without an image library. */
 @Composable
-private fun RemoteAvatar(url: String, modifier: Modifier) {
+internal fun RemoteAvatar(url: String, modifier: Modifier) {
     var bitmap by remember(url) { mutableStateOf(AvatarCache.get(url)) }
     LaunchedEffect(url) {
         if (url.isBlank() || bitmap != null) return@LaunchedEffect

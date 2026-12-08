@@ -1,0 +1,88 @@
+package com.jimmy.mydownload
+
+import android.content.Context
+import androidx.compose.runtime.mutableIntStateOf
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** One clip saved to the app's own favourites ("我的收藏"). */
+data class Favorite(
+    val mediaId: String,
+    val postUrl: String,
+    val handle: String,
+    val avatar: String,
+    val video: String,
+    val audio: String?,
+    val fallbackVideo: String?,
+    val fallbackAudio: String?,
+    val addedAt: Long
+) {
+    val stream get() = NativeXStream(video, audio, fallbackVideo, fallbackAudio)
+}
+
+/**
+ * The app's own favourites, stored on the phone (filesDir/favorites.json), newest first.
+ * [version] changes on every edit so Compose screens re-read the list.
+ */
+object FavoriteStore {
+    val version = mutableIntStateOf(0)
+    private var cache: List<Favorite>? = null
+
+    private fun file(context: Context) = File(context.applicationContext.filesDir, "favorites.json")
+
+    @Synchronized
+    fun all(context: Context): List<Favorite> = cache ?: runCatching {
+        val f = file(context)
+        if (!f.isFile) return@runCatching emptyList<Favorite>()
+        val array = JSONArray(f.readText())
+        (0 until array.length()).mapNotNull { i ->
+            val j = array.optJSONObject(i) ?: return@mapNotNull null
+            Favorite(
+                mediaId = j.optString("mediaId"),
+                postUrl = j.optString("postUrl"),
+                handle = j.optString("handle"),
+                avatar = j.optString("avatar"),
+                video = j.optString("video"),
+                audio = j.optString("audio").ifBlank { null },
+                fallbackVideo = j.optString("fallbackVideo").ifBlank { null },
+                fallbackAudio = j.optString("fallbackAudio").ifBlank { null },
+                addedAt = j.optLong("addedAt")
+            )
+        }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
+    }.getOrDefault(emptyList()).also { cache = it }
+
+    fun contains(context: Context, mediaId: String): Boolean =
+        mediaId.isNotBlank() && all(context).any { it.mediaId == mediaId }
+
+    @Synchronized
+    fun add(context: Context, favorite: Favorite) {
+        save(context, listOf(favorite) + all(context).filter { it.mediaId != favorite.mediaId })
+    }
+
+    @Synchronized
+    fun remove(context: Context, mediaId: String) {
+        save(context, all(context).filter { it.mediaId != mediaId })
+    }
+
+    private fun save(context: Context, list: List<Favorite>) {
+        cache = list
+        val array = JSONArray()
+        list.forEach { f ->
+            array.put(JSONObject().apply {
+                put("mediaId", f.mediaId); put("postUrl", f.postUrl)
+                put("handle", f.handle); put("avatar", f.avatar)
+                put("video", f.video); put("audio", f.audio ?: "")
+                put("fallbackVideo", f.fallbackVideo ?: ""); put("fallbackAudio", f.fallbackAudio ?: "")
+                put("addedAt", f.addedAt)
+            })
+        }
+        runCatching {
+            val target = file(context)
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(array.toString())
+            tmp.renameTo(target)
+        }.onFailure { AppLog.log("收藏", "寫入失敗 " + (it.message ?: "")) }
+        version.intValue++
+    }
+}

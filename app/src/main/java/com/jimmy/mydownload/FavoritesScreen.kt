@@ -1,0 +1,144 @@
+package com.jimmy.mydownload
+
+import android.webkit.WebSettings
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 我的收藏: the app's own saved clips. Played straight from the saved stream with the
+ * built-in player (no X page), up/down swipes go through the list in order.
+ */
+@Composable
+fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val version = FavoriteStore.version.intValue
+    val favorites = remember(version) { FavoriteStore.all(context) }
+    var playing by rememberSaveable { mutableIntStateOf(-1) }
+    val userAgent = remember {
+        runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
+    }
+
+    val current = favorites.getOrNull(playing)
+    if (current != null) {
+        BackHandler { playing = -1 }
+        NativeXPlayer(
+            stream = current.stream,
+            userAgent = userAgent,
+            modifier = Modifier.fillMaxSize(),
+            timelineLift = DownloadSettings.xDisplayOptions(context).nativeTimelineLift,
+            favorite = true,
+            onFavorite = {
+                FavoriteStore.remove(context, current.mediaId)
+                AppLog.log("收藏", "移出我的收藏 " + current.mediaId)
+                Toast.makeText(context, "已移出我的收藏（X 的喜歡、書籤不變）", Toast.LENGTH_SHORT).show()
+                // The next item slides into this index; past the end -> back to the list.
+                if (playing >= favorites.size - 1) playing = -1
+            },
+            avatarUrl = current.avatar.ifBlank { null },
+            onAvatar = {
+                if (current.handle.isNotBlank()) {
+                    playing = -1
+                    onOpenProfile("/" + current.handle)
+                }
+            },
+            onSwipe = { dir ->
+                val next = playing + dir
+                if (next in favorites.indices) playing = next
+                else Toast.makeText(context,
+                    if (dir > 0) "已是最後一則收藏" else "已是第一則收藏", Toast.LENGTH_SHORT).show()
+            }
+        )
+        return
+    }
+
+    BackHandler { onBack() }
+    val dateFormat = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(Color(0xFF0B1826)),
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Column(Modifier.padding(bottom = 6.dp)) {
+                Text("我的收藏（" + favorites.size + "）",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出只移出這裡。",
+                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (favorites.isEmpty()) {
+            item {
+                Text("還沒有收藏。播放影片時按右側的 ☆ 就會加入。", color = Color(0xFFB4C8D5),
+                    modifier = Modifier.padding(top = 24.dp))
+            }
+        }
+        itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Color(0xFF142333), RoundedCornerShape(14.dp))
+                    .clickable { playing = index }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (favorite.avatar.isNotBlank()) {
+                    RemoteAvatar(favorite.avatar, Modifier.size(42.dp))
+                } else {
+                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF27DBB3))
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else "影片",
+                        fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(dateFormat.format(Date(favorite.addedAt)),
+                        color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = {
+                    FavoriteStore.remove(context, favorite.mediaId)
+                    AppLog.log("收藏", "移出我的收藏 " + favorite.mediaId)
+                }) {
+                    Icon(Icons.Default.Delete, "移出收藏", tint = Color(0xFF9CAFC0))
+                }
+            }
+        }
+    }
+}

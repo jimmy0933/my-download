@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -145,6 +146,7 @@ fun RootScreen(shared: String) {
         mutableIntStateOf(DownloadSettings.floatingButtonOpacityPercent(context))
     }
     var manualUrl by rememberSaveable { mutableStateOf(shared) }
+    var browserOpenRequest by remember { mutableStateOf<String?>(null) }
 
     var selectedLink by remember { mutableStateOf<String?>(null) }
     var resolving by remember { mutableStateOf(false) }
@@ -299,6 +301,10 @@ fun RootScreen(shared: String) {
                         icon = { Icon(Icons.Default.Language, null) }, label = { Text("瀏覽網站") }
                     )
                     NavigationBarItem(
+                        selected = tab == 3, onClick = { tab = 3 },
+                        icon = { Icon(Icons.Default.Star, null) }, label = { Text("我的收藏") }
+                    )
+                    NavigationBarItem(
                         selected = tab == 1, onClick = { tab = 1 },
                         icon = { Icon(Icons.Default.Download, null) }, label = { Text("下載管理") }
                     )
@@ -319,8 +325,17 @@ fun RootScreen(shared: String) {
                     onDownload = { showDownload(it) },
                     onDetectedVideos = { showDetectedChoices(it) },
                     onDownloads = { tab = 1 },
-                    onSettings = { tab = 2 }
+                    onSettings = { tab = 2 },
+                    onFavorites = { tab = 3 },
+                    openRequest = browserOpenRequest,
+                    onOpenHandled = { browserOpenRequest = null }
                 )
+                if (tab == 3) {
+                    FavoritesScreen(
+                        onOpenProfile = { path -> browserOpenRequest = path; tab = 0 },
+                        onBack = { tab = 0 }
+                    )
+                }
                 if (tab == 1) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().background(Navy),
