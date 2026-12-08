@@ -3848,71 +3848,77 @@ fun MultiTabBrowser(
         } else navigate(normalized)
     }
 
-    // ---- Import X Bookmarks / Likes into 我的收藏 ----
+    // ---- Import X Bookmarks / Likes into 我的收藏 (in the background) ----
     var importStatus by remember { mutableStateOf<String?>(null) }
     val importRun = remember { intArrayOf(0) }
+    val importWeb = remember { arrayOfNulls<WebView>(1) }
 
-    fun finishImport(web: WebView, run: Int, stopped: Boolean) {
+    fun dropImportWeb() {
+        importWeb[0]?.let { w ->
+            (w.parent as? ViewGroup)?.removeView(w)
+            w.stopLoading(); w.destroy()
+        }
+        importWeb[0] = null
+    }
+
+    fun finishImport(run: Int, stopped: Boolean) {
         if (importRun[0] != run) return
         importRun[0]++
+        dropImportWeb()
+        if (stopped) XImportCollector.cancel()
         val now = System.currentTimeMillis()
         // Keep X's order (newest first) when the list is sorted by time.
-        val list = XImportCollector.stop().mapIndexed { i, f -> f.copy(addedAt = now - i) }
+        val list = XImportCollector.results().mapIndexed { i, f -> f.copy(addedAt = now - i) }
         val added = FavoriteStore.addAllAtEnd(context, list)
         importStatus = null
         AppLog.log("收藏", "從 X 匯入：找到 " + list.size + " 部，新增 " + added +
-            " 回應=" + XImportCollector.responses + (if (stopped) "（手動停止）" else ""))
+            (if (stopped) "（手動停止）" else ""))
         Toast.makeText(context,
-            if (list.isEmpty()) "沒有找到影片。請確認已登入 X，並把診斷記錄的「收藏」行傳給開發者。"
+            if (list.isEmpty()) "沒有找到影片。請把診斷記錄的「收藏」行傳給開發者。"
             else "匯入完成：找到 " + list.size + " 部，新增 " + added + " 部（已存在的略過）",
             Toast.LENGTH_LONG).show()
     }
 
-    fun importStep(web: WebView, run: Int, round: Int, still: Int, last: String, retried: Boolean) {
+    fun importTick(run: Int, ticks: Int) {
         if (importRun[0] != run) return
-        web.evaluateJavascript(X_IMPORT_STEP_JS) { raw ->
-            if (importRun[0] != run) return@evaluateJavascript
-            val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
-            val n = XImportCollector.count()
-            val responses = XImportCollector.responses
-            val atEnd = json != null && json.optInt("y") >= json.optInt("h") - 8
-            val key = n.toString() + "/" + json?.optInt("h")
-            importStatus = "正在從 X 匯入… 已找到 " + n + " 部影片"
-            // X served the first page from its cache (nothing captured): reload the list once.
-            if (!retried && round == 8 && responses == 0) {
-                AppLog.log("收藏", "匯入：沒有攔到清單資料，重新載入清單")
-                val path = runCatching { java.net.URI(web.url).path }.getOrNull().orEmpty()
-                spaNavigate("/home")
-                host.postDelayed({ spaNavigate(path) }, 1_500L)
-                host.postDelayed({ importStep(web, run, round + 1, 0, "", true) }, 4_000L)
-                return@evaluateJavascript
+        importStatus = XImportCollector.status
+        // The hidden page has served its purpose once X's own request was seen.
+        if (!XImportCollector.waitingForRequest) dropImportWeb()
+        when {
+            XImportCollector.done -> finishImport(run, false)
+            XImportCollector.waitingForRequest && ticks >= 40 -> {
+                AppLog.log("收藏", "匯入：40 秒內沒有取得 X 清單請求")
+                finishImport(run, true)
             }
-            val nextStill = if (key == last && atEnd) still + 1 else 0
-            if (nextStill >= 8 || round > 4_000) finishImport(web, run, false)
-            else host.postDelayed({ importStep(web, run, round + 1, nextStill, key, retried) }, 1_000L)
+            else -> host.postDelayed({ importTick(run, ticks + 1) }, 1_000L)
         }
     }
 
     fun startImport(path: String) {
-        val main = tabs.firstOrNull() ?: return
-        if (activeId != main.id) selectTab(main)
-        closeStrayTabs(emptySet())
-        val web = webViews[main.id]
-        if (web == null) {
-            Toast.makeText(context, "請先開啟 X 並登入，再匯入", Toast.LENGTH_SHORT).show()
-            return
-        }
         val run = ++importRun[0]
-        importStatus = "正在開啟 X 清單…"
-        AppLog.log("收藏", "開始從 X 匯入 " + path)
-        XImportCollector.start()
-        // Leave the list first so X really requests it again (not from its cache).
-        spaNavigate("/home")
-        host.postDelayed({
-            if (importRun[0] != run) return@postDelayed
-            spaNavigate(path)
-            host.postDelayed({ importStep(web, run, 0, 0, "", false) }, 3_000L)
-        }, 1_500L)
+        dropImportWeb()
+        XImportCollector.start(likes = path.contains("like", true))
+        importStatus = XImportCollector.status
+        AppLog.log("收藏", "開始從 X 匯入（背景） " + path)
+        // A hidden page behind the browser, only to let X make its list request once.
+        val hidden = WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            currentWebView()?.settings?.userAgentString?.let { settings.userAgentString = it }
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?, request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    if (request != null) XImportCollector.onRequest(request)
+                    return null
+                }
+            }
+        }
+        importWeb[0] = hidden
+        host.addView(hidden, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        hidden.loadUrl("https://x.com" + path)
+        host.postDelayed({ importTick(run, 0) }, 1_000L)
     }
 
     LaunchedEffect(importRequest) {
@@ -4401,7 +4407,7 @@ fun MultiTabBrowser(
             importStatus?.let { status ->
                 Row(
                     Modifier.align(Alignment.TopCenter).padding(10.dp)
-                        .background(Color(0xE6142333), RoundedCornerShape(14.dp))
+                        .background(Color(0x99142333), RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -4411,7 +4417,7 @@ fun MultiTabBrowser(
                     Text(status, color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.width(10.dp))
                     TextButton(onClick = {
-                        webViews[tabs.firstOrNull()?.id]?.let { finishImport(it, importRun[0], true) }
+                        finishImport(importRun[0], true)
                     }) { Text("停止並儲存") }
                 }
             }
