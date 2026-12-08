@@ -1,123 +1,214 @@
 package com.jimmy.mydownload
 
-/** Scroll the list one step and report progress. */
-internal const val X_IMPORT_STEP_JS =
-    "(function(){var s=document.scrollingElement||document.documentElement;" +
-        "window.scrollBy(0,innerHeight*1.5);var st=window.__mdImp||{items:[],responses:0};" +
-        "return JSON.stringify({n:st.items.length,r:st.responses,h:s.scrollHeight," +
-        "y:Math.round(scrollY+innerHeight)});})()"
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
- * Import collector (used instead of the page hook: X keeps its own reference to fetch, so
- * a JS override never sees its requests). While an import runs, every GET to X's GraphQL
- * API that the page makes is repeated once by the app with the same headers + cookies,
- * and the videos in the JSON are collected in timeline order.
+ * Import X Bookmarks / Likes into 我的收藏, in the background.
+ * A hidden WebView opens the list once only to learn X's own timeline request (URL with
+ * the current query ID + headers). The app then pages through the list itself with the
+ * same headers + cookies (cursor by cursor), so nothing scrolls on screen.
  */
 internal object XImportCollector {
     @Volatile var active = false
-    private val items = LinkedHashMap<String, Favorite>()
-    private val seen = HashSet<String>()
-    private val ops = HashSet<String>()
-    @Volatile var responses = 0
         private set
+    @Volatile var done = false
+        private set
+    @Volatile var status = ""
+        private set
+    @Volatile private var wanted = Regex("Bookmark", RegexOption.IGNORE_CASE)
+    @Volatile private var captured = false
+    @Volatile private var cancelled = false
+    @Volatile private var generation = 0
+    private val items = LinkedHashMap<String, Favorite>()
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val skip = Regex("HomeTimeline|HomeLatestTimeline|TweetDetail|SearchTimeline|ExplorePage|" +
-        "UserByScreenName|Viewer|DataSaver|getAltTextPromptPreference|useFetchProfile", RegexOption.IGNORE_CASE)
 
-    @Synchronized fun start() { items.clear(); seen.clear(); ops.clear(); responses = 0; active = true }
-    @Synchronized fun stop(): List<Favorite> { active = false; return items.values.toList() }
+    /** [likes]: the Likes list (operation name contains "Like"), else Bookmarks. */
+    @Synchronized fun start(likes: Boolean) {
+        generation++
+        items.clear(); captured = false; cancelled = false; done = false
+        wanted = Regex(if (likes) "Like" else "Bookmark", RegexOption.IGNORE_CASE)
+        status = "正在連線 X…"
+        active = true
+    }
+    @Synchronized fun cancel() { cancelled = true }
+    @Synchronized fun results(): List<Favorite> { active = false; return items.values.toList() }
     @Synchronized fun count() = items.size
+    val waitingForRequest get() = active && !captured
 
-    fun onRequest(request: android.webkit.WebResourceRequest) {
-        if (!active || !request.method.equals("GET", true)) return
-        val url = request.url.toString()
+    fun onRequest(request: WebResourceRequest) {
+        if (!active || captured || !request.method.equals("GET", true)) return
         val path = request.url.path.orEmpty()
         if (!path.contains("/graphql/")) return
         val op = path.substringAfterLast('/')
-        synchronized(this) {
-            if (ops.add(op)) AppLog.log("收藏", "匯入：看到 X 資料 " + op)
-            if (skip.containsMatchIn(op) || !seen.add(url)) return
-        }
+        if (!wanted.containsMatchIn(op)) return
+        synchronized(this) { if (captured) return; captured = true }
         val headers = HashMap(request.requestHeaders)
-        executor.execute { fetch(url, headers, op) }
+        AppLog.log("收藏", "匯入：取得 X 清單請求 " + op)
+        val gen = generation
+        executor.execute { page(request.url.toString(), headers, op, gen) }
     }
 
-    private fun fetch(url: String, headers: Map<String, String>, op: String) {
-        if (!active) return
-        runCatching {
-            val builder = okhttp3.Request.Builder().url(url).get()
-            headers.forEach { (k, v) ->
-                if (!k.equals("Accept-Encoding", true) && !k.equals("Range", true)) builder.header(k, v)
-            }
-            android.webkit.CookieManager.getInstance().getCookie(url)?.let { builder.header("Cookie", it) }
-            if (headers.keys.none { it.equals("Referer", true) }) builder.header("Referer", "https://x.com/")
-            StreamResolver.client.newCall(builder.build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    AppLog.log("收藏", "匯入：" + op + " HTTP " + response.code)
-                    return@use
-                }
+    /** Fetch every page of the timeline, following the bottom cursor. */
+    private fun page(firstUrl: String, headers: Map<String, String>, op: String, gen: Int) {
+        var url = firstUrl
+        var pages = 0
+        var emptyPages = 0
+        val usedCursors = HashSet<String>()
+        try {
+            while (!cancelled && gen == generation && pages < 2_000) {
+                val body = get(url, headers) ?: break
+                pages++
+                val json = JSONObject(body)
                 val before = count()
-                walk(org.json.JSONObject(body), 0)
-                synchronized(this) { responses++ }
-                AppLog.log("收藏", "匯入：" + op + " +" + (count() - before) + "（共 " + count() + "）")
+                if (gen != generation) break
+                walk(json, null, 0)
+                val added = count() - before
+                status = "背景匯入中… 已找到 " + count() + " 部影片（第 " + pages + " 頁）"
+                AppLog.log("收藏", "匯入：" + op + " 第 " + pages + " 頁 +" + added + "（共 " + count() + "）")
+                if (pages == 1 && added == 0) describe(body)
+                emptyPages = if (added == 0) emptyPages + 1 else 0
+                if (emptyPages >= 3) break
+                val cursor = bottomCursor(json) ?: break
+                if (!usedCursors.add(cursor)) break
+                url = withCursor(firstUrl, cursor) ?: break
+                Thread.sleep(700)
             }
-        }.onFailure { AppLog.log("收藏", "匯入：" + op + " 失敗 " + (it.message ?: "")) }
+        } catch (e: Exception) {
+            AppLog.log("收藏", "匯入：" + op + " 失敗 " + (e.message ?: ""))
+        }
+        if (gen != generation) return
+        status = "匯入完成，已找到 " + count() + " 部"
+        done = true
     }
 
-    private fun walk(o: Any?, depth: Int) {
-        if (depth > 80) return
+    private fun get(url: String, headers: Map<String, String>): String? {
+        val builder = okhttp3.Request.Builder().url(url).get()
+        headers.forEach { (k, v) ->
+            if (!k.equals("Accept-Encoding", true) && !k.equals("Range", true)) builder.header(k, v)
+        }
+        CookieManager.getInstance().getCookie(url)?.let { builder.header("Cookie", it) }
+        if (headers.keys.none { it.equals("Referer", true) }) builder.header("Referer", "https://x.com/")
+        StreamResolver.client.newCall(builder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                AppLog.log("收藏", "匯入：HTTP " + response.code)
+                return null
+            }
+            return response.body?.string()
+        }
+    }
+
+    private fun withCursor(url: String, cursor: String): String? = runCatching {
+        val uri = android.net.Uri.parse(url)
+        val variables = JSONObject(uri.getQueryParameter("variables") ?: return null)
+        variables.put("cursor", cursor)
+        val builder = uri.buildUpon().clearQuery()
+        uri.queryParameterNames.forEach { name ->
+            builder.appendQueryParameter(name,
+                if (name == "variables") variables.toString() else uri.getQueryParameter(name))
+        }
+        builder.build().toString()
+    }.getOrNull()
+
+    private fun bottomCursor(o: Any?): String? {
         when (o) {
-            is org.json.JSONArray -> for (i in 0 until o.length()) walk(o.opt(i), depth + 1)
-            is org.json.JSONObject -> {
-                val legacy = o.optJSONObject("legacy")
-                val userResults = o.optJSONObject("core")?.optJSONObject("user_results")
-                if (o.has("rest_id") && legacy != null && userResults != null) {
-                    tweet(o.optString("rest_id"), legacy, userResults)
-                    legacy.optJSONObject("retweeted_status_result")?.let { walk(it, depth + 1) }
-                    return
+            is JSONArray -> for (i in 0 until o.length()) bottomCursor(o.opt(i))?.let { return it }
+            is JSONObject -> {
+                if (o.optString("cursorType").equals("Bottom", true) && o.optString("value").isNotBlank())
+                    return o.optString("value")
+                if (o.optString("entryId").startsWith("cursor-bottom")) {
+                    o.optJSONObject("content")?.optString("value")?.takeIf { it.isNotBlank() }?.let { return it }
                 }
+                val keys = o.keys()
+                while (keys.hasNext()) bottomCursor(o.opt(keys.next()))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private class Ctx(val restId: String, val handle: String, val avatar: String)
+
+    /** Any object carrying video variants counts, under the nearest enclosing post. */
+    private fun walk(o: Any?, ctx: Ctx?, depth: Int) {
+        if (depth > 90) return
+        when (o) {
+            is JSONArray -> for (i in 0 until o.length()) walk(o.opt(i), ctx, depth + 1)
+            is JSONObject -> {
+                var here = ctx
+                val restId = o.optString("rest_id")
+                if (restId.isNotBlank() && (o.has("legacy") || o.has("core")) && o.has("core")) {
+                    val user = findUser(o.optJSONObject("core"))
+                    here = Ctx(restId, user.first, user.second)
+                }
+                val videoInfo = o.optJSONObject("video_info") ?: o.optJSONObject("videoInfo")
+                if (videoInfo != null && here != null) addMedia(o, videoInfo, here)
                 val keys = o.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    if (k != "quoted_status_result") walk(o.opt(k), depth + 1)
+                    if (k != "quoted_status_result" && k != "video_info") walk(o.opt(k), here, depth + 1)
                 }
             }
         }
     }
 
-    private fun tweet(restId: String, legacy: org.json.JSONObject, userResults: org.json.JSONObject) {
-        val user = userResults.optJSONObject("result")
-        val handle = user?.optJSONObject("core")?.optString("screen_name").orEmpty()
-            .ifBlank { user?.optJSONObject("legacy")?.optString("screen_name").orEmpty() }
-        val avatar = user?.optJSONObject("avatar")?.optString("image_url").orEmpty()
-            .ifBlank { user?.optJSONObject("legacy")?.optString("profile_image_url_https").orEmpty() }
-        val media = legacy.optJSONObject("extended_entities")?.optJSONArray("media") ?: return
-        for (i in 0 until media.length()) {
-            val m = media.optJSONObject(i) ?: continue
-            val variants = m.optJSONObject("video_info")?.optJSONArray("variants") ?: continue
-            val id = m.optString("id_str")
-            if (id.isBlank()) continue
-            var mp4: String? = null
-            var bitrate = -1
-            var hls: String? = null
-            for (j in 0 until variants.length()) {
-                val v = variants.optJSONObject(j) ?: continue
-                val type = v.optString("content_type")
-                if (type == "video/mp4" && v.optInt("bitrate", 0) > bitrate) {
-                    bitrate = v.optInt("bitrate", 0); mp4 = v.optString("url")
-                } else if (type.contains("mpegurl", true)) hls = v.optString("url")
-            }
-            val video = mp4 ?: hls ?: continue
-            synchronized(this) {
-                if (!items.containsKey(id)) items[id] = Favorite(
-                    mediaId = id,
-                    postUrl = "https://x.com/" + handle.ifBlank { "i" } + "/status/" + restId,
-                    handle = handle, avatar = avatar, video = video, audio = null,
-                    fallbackVideo = if (mp4 != null) hls else null, fallbackAudio = null,
-                    addedAt = 0L
-                )
+    private fun findUser(core: JSONObject?): Pair<String, String> {
+        var handle = ""
+        var avatar = ""
+        fun scan(o: Any?, depth: Int) {
+            if (depth > 8 || (handle.isNotBlank() && avatar.isNotBlank())) return
+            when (o) {
+                is JSONArray -> for (i in 0 until o.length()) scan(o.opt(i), depth + 1)
+                is JSONObject -> {
+                    if (handle.isBlank()) handle = o.optString("screen_name")
+                    if (avatar.isBlank()) avatar = o.optString("profile_image_url_https")
+                        .ifBlank { o.optString("image_url") }
+                    val keys = o.keys()
+                    while (keys.hasNext()) scan(o.opt(keys.next()), depth + 1)
+                }
             }
         }
+        scan(core, 0)
+        return handle to avatar
+    }
+
+    private fun addMedia(m: JSONObject, info: JSONObject, ctx: Ctx) {
+        val variants = info.optJSONArray("variants") ?: return
+        var mp4: String? = null
+        var bitrate = -1
+        var hls: String? = null
+        for (j in 0 until variants.length()) {
+            val v = variants.optJSONObject(j) ?: continue
+            val type = v.optString("content_type").ifBlank { v.optString("contentType") }
+            val url = v.optString("url")
+            val rate = v.optInt("bitrate", 0)
+            if ((type == "video/mp4" || url.contains(".mp4")) && rate > bitrate) { bitrate = rate; mp4 = url }
+            else if (type.contains("mpegurl", true) || url.contains(".m3u8")) hls = url
+        }
+        val video = mp4 ?: hls ?: return
+        val id = m.optString("id_str").ifBlank {
+            Regex("(?:amplify_video|ext_tw_video|tweet_video)/([A-Za-z0-9_-]+)").find(video)?.groupValues?.get(1).orEmpty()
+        }
+        if (id.isBlank()) return
+        synchronized(this) {
+            if (!items.containsKey(id)) items[id] = Favorite(
+                mediaId = id,
+                postUrl = "https://x.com/" + ctx.handle.ifBlank { "i" } + "/status/" + ctx.restId,
+                handle = ctx.handle, avatar = ctx.avatar, video = video, audio = null,
+                fallbackVideo = if (mp4 != null) hls else null, fallbackAudio = null, addedAt = 0L
+            )
+        }
+    }
+
+    /** Diagnostics when a page yields nothing: what the JSON looks like. */
+    private fun describe(body: String) {
+        fun count(word: String) = Regex(Regex.escape(word)).findAll(body).count()
+        val at = body.indexOf("variants")
+        AppLog.log("收藏", "匯入：內容 長度=" + body.length + " rest_id=" + count("\"rest_id\"") +
+            " video_info=" + count("video_info") + " variants=" + count("variants") +
+            " mp4=" + count(".mp4") + " m3u8=" + count(".m3u8") +
+            " 開頭=" + body.take(300).replace('\n', ' ') +
+            (if (at >= 0) " 片段=" + body.substring((at - 200).coerceAtLeast(0), (at + 200).coerceAtMost(body.length)) else ""))
     }
 }
