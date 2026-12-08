@@ -146,6 +146,10 @@ fun RootScreen(shared: String) {
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(if (shared.isNotBlank()) 1 else 0) }
     var favoritesPlaying by remember { mutableStateOf(false) }
+    var playingDownload by rememberSaveable { mutableStateOf<String?>(null) }
+    val defaultUserAgent = remember {
+        runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
+    }
     var adsBlocked by remember { mutableStateOf(DownloadSettings.adBlockEnabled(context)) }
     var xDisplayOptions by remember { mutableStateOf(DownloadSettings.xDisplayOptions(context)) }
     var downloadButtonOpacityPercent by remember {
@@ -236,6 +240,11 @@ fun RootScreen(shared: String) {
     // handling as the existing Play button.
     fun playDownloaded(item: DownloadRecord) {
         if (item.status != "完成") return
+        if (DownloadSettings.videoPlayer(context) == VideoPlayerApps.BUILT_IN_LOCAL &&
+            DownloadStore.contentUri(item) != null) {
+            playingDownload = item.id
+            return
+        }
         runCatching { openVideo(context, item) }
             .onFailure { problem ->
                 if (problem is IOException) {
@@ -269,6 +278,7 @@ fun RootScreen(shared: String) {
     }
 
     LaunchedEffect(tab) {
+        if (tab != 1) playingDownload = null
         if (tab != 1) return@LaunchedEffect
         val missing = withContext(Dispatchers.IO) {
             DownloadStore.read(context)
@@ -322,7 +332,7 @@ fun RootScreen(shared: String) {
                 // 我的收藏 / 下載管理 / 設定: the same toolbar as the browser on top, the
                 // floating pill always available.
                 if (tab != 0) Column(Modifier.fillMaxSize().background(Navy)) {
-                    if (!(tab == 3 && favoritesPlaying && isLandscapeScreen())) AppTopBar(
+                    if (!(((tab == 3 && favoritesPlaying) || (tab == 1 && playingDownload != null)) && isLandscapeScreen())) AppTopBar(
                         page = tab,
                         canBack = true,
                         onBack = { tab = 0 },
@@ -428,6 +438,34 @@ fun RootScreen(shared: String) {
                                 }
                             }
                         }
+                    }
+                }
+                if (tab == 1 && playingDownload != null) {
+                    // Built-in player for downloads: up/down swipes go through the finished ones.
+                    val playable = downloads.filter { it.status == "完成" && it.uri.isNotBlank() }
+                    val index = playable.indexOfFirst { it.id == playingDownload }
+                    val current = playable.getOrNull(index)
+                    if (current == null) {
+                        if (downloads.isNotEmpty()) LaunchedEffect(Unit) { playingDownload = null }
+                    } else {
+                        BackHandler { playingDownload = null }
+                        ImmersiveWhile(isLandscapeScreen())
+                        NativeXPlayer(
+                            stream = NativeXStream(current.uri),
+                            userAgent = defaultUserAgent,
+                            modifier = Modifier.fillMaxSize().background(Color.Black),
+                            timelineLift = xDisplayOptions.nativeTimelineLift,
+                            onSwipe = { dir ->
+                                val next = playable.getOrNull(index + dir)
+                                if (next != null) playingDownload = next.id
+                                else scope.launch {
+                                    snackbar.showSnackbar(if (dir > 0) "已是最後一部" else "已是第一部")
+                                }
+                            },
+                            onFailed = {
+                                scope.launch { snackbar.showSnackbar("無法播放這部影片") }
+                            }
+                        )
                     }
                 }
                 if (tab == 2) {

@@ -285,7 +285,7 @@ fun DownloadSettingsScreen(
                     Text("影片播放器", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
                 }
-                Text("從手機已安裝的播放器選擇播放方式；下次在下載管理按「播放」就會使用。",
+                Text("下載管理按「播放」用的播放器。內建 My Player 可上下滑換下一部。",
                     color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall)
                 Box {
                     OutlinedButton(
