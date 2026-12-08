@@ -65,6 +65,7 @@ internal object XImportCollector {
         // its cache and only asks for more on scroll): start from the top, without a cursor.
         val startUrl = withCursor(firstUrl, null) ?: firstUrl
         var url = startUrl
+        var pages = 0
         var emptyPages = 0
         val usedCursors = HashSet<String>()
         try {
