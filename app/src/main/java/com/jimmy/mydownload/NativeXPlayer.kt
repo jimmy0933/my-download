@@ -713,3 +713,23 @@ internal fun RemoteAvatar(url: String, modifier: Modifier) {
         Box(modifier.clip(CircleShape).background(Color(0x66FFFFFF)))
     }
 }
+
+/** Hides the status and navigation bars while [enabled] (swipe from an edge shows them briefly). */
+@Composable
+internal fun ImmersiveWhile(enabled: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(context, enabled) {
+        val window = (context as? android.app.Activity)?.window
+        if (!enabled || window == null) return@DisposableEffect onDispose { }
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        onDispose { controller.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+@Composable
+internal fun isLandscapeScreen(): Boolean =
+    androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
