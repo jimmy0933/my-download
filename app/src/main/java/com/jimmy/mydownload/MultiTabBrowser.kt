@@ -2584,7 +2584,10 @@ fun MultiTabBrowser(
     onFavorites: () -> Unit = {},
     /** An X path (e.g. "/handle") to open in the main tab, from 我的收藏. */
     openRequest: String? = null,
-    onOpenHandled: () -> Unit = {}
+    onOpenHandled: () -> Unit = {},
+    /** "/i/history" or "/i/history/likes": import that X list into 我的收藏. */
+    importRequest: String? = null,
+    onImportHandled: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -3843,6 +3846,92 @@ fun MultiTabBrowser(
         } else navigate(normalized)
     }
 
+    // ---- Import X Bookmarks / Likes into 我的收藏 ----
+    var importStatus by remember { mutableStateOf<String?>(null) }
+    val importRun = remember { intArrayOf(0) }
+
+    fun finishImport(web: WebView, run: Int, stopped: Boolean) {
+        if (importRun[0] != run) return
+        importRun[0]++
+        web.evaluateJavascript(X_IMPORT_RESULT_JS) { raw ->
+            val list = runCatching {
+                val array = JSONArray(JSONArray("[" + raw + "]").getString(0))
+                val now = System.currentTimeMillis()
+                (0 until array.length()).map { i ->
+                    val j = array.getJSONObject(i)
+                    Favorite(
+                        mediaId = j.optString("id"), postUrl = j.optString("post"),
+                        handle = j.optString("h"), avatar = j.optString("a"),
+                        video = j.optString("v"), audio = null,
+                        fallbackVideo = j.optString("f").ifBlank { null }, fallbackAudio = null,
+                        addedAt = now - i // keep X's order (newest first) when sorted by time
+                    )
+                }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
+            }.getOrElse { emptyList() }
+            val added = FavoriteStore.addAllAtEnd(context, list)
+            importStatus = null
+            AppLog.log("收藏", "從 X 匯入：找到 " + list.size + " 部，新增 " + added +
+                (if (stopped) "（手動停止）" else ""))
+            Toast.makeText(context,
+                if (list.isEmpty()) "沒有找到影片。請確認已登入 X，並開啟該清單後再試一次。"
+                else "匯入完成：找到 " + list.size + " 部，新增 " + added + " 部（已存在的略過）",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun importStep(web: WebView, run: Int, round: Int, still: Int, last: String, retried: Boolean) {
+        if (importRun[0] != run) return
+        web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
+        web.evaluateJavascript(X_IMPORT_STEP_JS) { raw ->
+            if (importRun[0] != run) return@evaluateJavascript
+            val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
+            val n = json?.optInt("n") ?: 0
+            val responses = json?.optInt("r") ?: 0
+            val atEnd = json != null && json.optInt("y") >= json.optInt("h") - 8
+            val key = n.toString() + "/" + json?.optInt("h")
+            importStatus = "正在從 X 匯入… 已找到 " + n + " 部影片"
+            // X served the first page from its cache (nothing captured): reload the list once.
+            if (!retried && round == 8 && responses == 0) {
+                AppLog.log("收藏", "匯入：沒有攔到清單資料，重新載入清單")
+                val path = runCatching { java.net.URI(web.url).path }.getOrNull().orEmpty()
+                spaNavigate("/home")
+                host.postDelayed({ spaNavigate(path) }, 1_500L)
+                host.postDelayed({ importStep(web, run, round + 1, 0, "", true) }, 4_000L)
+                return@evaluateJavascript
+            }
+            val nextStill = if (key == last && atEnd) still + 1 else 0
+            if (nextStill >= 8 || round > 4_000) finishImport(web, run, false)
+            else host.postDelayed({ importStep(web, run, round + 1, nextStill, key, retried) }, 1_000L)
+        }
+    }
+
+    fun startImport(path: String) {
+        val main = tabs.firstOrNull() ?: return
+        if (activeId != main.id) selectTab(main)
+        closeStrayTabs(emptySet())
+        val web = webViews[main.id]
+        if (web == null) {
+            Toast.makeText(context, "請先開啟 X 並登入，再匯入", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val run = ++importRun[0]
+        importStatus = "正在開啟 X 清單…"
+        AppLog.log("收藏", "開始從 X 匯入 " + path)
+        web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
+        host.postDelayed({
+            if (importRun[0] != run) return@postDelayed
+            web.evaluateJavascript(X_IMPORT_HOOK_JS, null)
+            spaNavigate(path)
+            host.postDelayed({ importStep(web, run, 0, 0, "", false) }, 3_000L)
+        }, 400L)
+    }
+
+    LaunchedEffect(importRequest) {
+        val path = importRequest ?: return@LaunchedEffect
+        onImportHandled()
+        startImport(path)
+    }
+
     LaunchedEffect(openRequest) {
         val path = openRequest ?: return@LaunchedEffect
         onOpenHandled()
@@ -4318,6 +4407,23 @@ fun MultiTabBrowser(
                             pollNativeStream(nativeTab, dir = dir)
                         }
                     )
+                }
+            }
+            importStatus?.let { status ->
+                Row(
+                    Modifier.align(Alignment.TopCenter).padding(10.dp)
+                        .background(Color(0xE6142333), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
+                        color = Color(0xFFFFC83D))
+                    Spacer(Modifier.width(10.dp))
+                    Text(status, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(10.dp))
+                    TextButton(onClick = {
+                        webViews[tabs.firstOrNull()?.id]?.let { finishImport(it, importRun[0], true) }
+                    }) { Text("停止並儲存") }
                 }
             }
             if (selected.url == BrowserAddress.BLANK_TAB) {

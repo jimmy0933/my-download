@@ -147,6 +147,7 @@ fun RootScreen(shared: String) {
     }
     var manualUrl by rememberSaveable { mutableStateOf(shared) }
     var browserOpenRequest by remember { mutableStateOf<String?>(null) }
+    var browserImportRequest by remember { mutableStateOf<String?>(null) }
 
     var selectedLink by remember { mutableStateOf<String?>(null) }
     var resolving by remember { mutableStateOf(false) }
@@ -328,7 +329,9 @@ fun RootScreen(shared: String) {
                     onSettings = { tab = 2 },
                     onFavorites = { tab = 3 },
                     openRequest = browserOpenRequest,
-                    onOpenHandled = { browserOpenRequest = null }
+                    onOpenHandled = { browserOpenRequest = null },
+                    importRequest = browserImportRequest,
+                    onImportHandled = { browserImportRequest = null }
                 )
                 if (tab == 3) {
                     FavoritesScreen(
@@ -440,7 +443,8 @@ fun RootScreen(shared: String) {
                         onDownloadButtonOpacityChange = { percent ->
                             downloadButtonOpacityPercent = percent
                             DownloadSettings.setFloatingButtonOpacityPercent(context, percent)
-                        }
+                        },
+                        onImportX = { path -> browserImportRequest = path; tab = 0 }
                     )
                 }
 
