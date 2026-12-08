@@ -120,8 +120,7 @@ fun FavoritesScreen(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("我的收藏（" + favorites.size + "）", modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    PageTitle("我的收藏", favorites.size, Modifier.weight(1f))
                     IconButton(onClick = {
                         columns = if (columns == 3) 1 else 3
                         prefs.edit().putInt("columns", columns).apply()
@@ -135,7 +134,7 @@ fun FavoritesScreen(
         }
         itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
             Box(
-                Modifier.fillMaxWidth()
+                Modifier.animateItem().fillMaxWidth()
                     .aspectRatio(if (columns == 1) 1f else 0.75f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF142333))
