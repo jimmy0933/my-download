@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,8 +101,10 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
 
     BackHandler { onBack() }
     val dateFormat = remember { SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()) }
+    val prefs = remember { context.getSharedPreferences("favorites_ui", android.content.Context.MODE_PRIVATE) }
+    var columns by remember { mutableIntStateOf(prefs.getInt("columns", 3).let { if (it == 1) 1 else 3 }) }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize().background(Color(0xFF0B1826)),
         contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -108,8 +112,18 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
-                Text("我的收藏（" + favorites.size + "）",
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的收藏（" + favorites.size + "）", modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = {
+                        columns = if (columns == 3) 1 else 3
+                        prefs.edit().putInt("columns", columns).apply()
+                    }) {
+                        Icon(if (columns == 3) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                            contentDescription = if (columns == 3) "切換成單排" else "切換成 3 欄",
+                            tint = Color(0xFFB4C8D5))
+                    }
+                }
                 Text("存在這支手機裡。點一則開始播放，上下滑依序換片，不需等 X 網頁載入。播放時按 ☆ 加入會同時在 X 按喜歡＋書籤；移出只移出這裡。",
                     color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
             }
@@ -123,7 +137,7 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
         itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
             Box(
                 Modifier.fillMaxWidth()
-                    .aspectRatio(0.75f)
+                    .aspectRatio(if (columns == 1) 1f else 0.75f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF142333))
                     .clickable { playing = index }
@@ -135,7 +149,7 @@ fun FavoritesScreen(onOpenProfile: (String) -> Unit, onBack: () -> Unit) {
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else dateFormat.format(Date(favorite.addedAt)),
-                        color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = Color.White, fontSize = if (columns == 1) 15.sp else 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(
                     onClick = {
