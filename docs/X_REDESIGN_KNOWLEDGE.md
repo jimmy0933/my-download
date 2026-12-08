@@ -394,3 +394,4 @@
 - v385+: JS 掛勾 fetch/XHR 抓不到（實測一直 0 筆：X 啟動時就存好自己的 fetch 參照）。改為 shouldInterceptRequest 看到 /i/api/graphql/ 的 GET（排除 Home/TweetDetail 等），由 App 用相同 headers + CookieManager cookie 再送一次（單執行緒），在 Kotlin 解析 JSON 收集影片。記錄「匯入：看到 X 資料 <op>」與每次 +N，方便診斷。開始時先導到 /home 再回清單，強制 X 重新抓清單。
 - v386+: 實測 BookmarkTimeline 有回應但解析 0 筆 → 解析改為「任何帶 video_info.variants 的物件，歸到最近的 rest_id 貼文」，作者從 core 底下找 screen_name / 頭像；第 1 頁 0 筆時記錄 JSON 特徵（rest_id/video_info/variants/mp4/m3u8 次數與片段）。
 - 匯入改成背景：隱藏 WebView（放在 host 最底層）開清單，只為取得 X 自己的清單請求（op 含 Bookmark / Like），之後由 App 依 bottom cursor 自己翻頁（每頁間隔 0.7 秒），畫面不再捲動；上方半透明浮動字顯示進度。
+- v387+: 隱藏 WebView 實測 40 秒都沒發出清單請求 → 改回用主分頁短暫開清單（/home → 清單）取得 X 的請求，取得後主分頁回到原頁；之後背景依 cursor 翻頁。15 秒沒取得會再開一次。每秒把新找到的影片存進我的收藏（邊匯邊出現）。

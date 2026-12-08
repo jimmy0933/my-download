@@ -3848,77 +3848,84 @@ fun MultiTabBrowser(
         } else navigate(normalized)
     }
 
-    // ---- Import X Bookmarks / Likes into 我的收藏 (in the background) ----
+    // ---- Import X Bookmarks / Likes into 我的收藏 (paged in the background) ----
     var importStatus by remember { mutableStateOf<String?>(null) }
-    val importRun = remember { intArrayOf(0) }
-    val importWeb = remember { arrayOfNulls<WebView>(1) }
+    val importRun = remember { intArrayOf(0, 0, 0) } // run, saved count, added count
+    val importReturn = remember { arrayOfNulls<String>(1) }
 
-    fun dropImportWeb() {
-        importWeb[0]?.let { w ->
-            (w.parent as? ViewGroup)?.removeView(w)
-            w.stopLoading(); w.destroy()
-        }
-        importWeb[0] = null
+    /** Save what was found so far: it shows up in 我的收藏 while the import runs. */
+    fun saveImported() {
+        val fresh = XImportCollector.drain()
+        if (fresh.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val list = fresh.mapIndexed { i, f -> f.copy(addedAt = now - importRun[1] - i) }
+        importRun[1] += fresh.size
+        importRun[2] += FavoriteStore.addAllAtEnd(context, list)
+    }
+
+    fun restoreMainTab() {
+        val back = importReturn[0] ?: return
+        importReturn[0] = null
+        spaNavigate(back)
     }
 
     fun finishImport(run: Int, stopped: Boolean) {
         if (importRun[0] != run) return
         importRun[0]++
-        dropImportWeb()
         if (stopped) XImportCollector.cancel()
-        val now = System.currentTimeMillis()
-        // Keep X's order (newest first) when the list is sorted by time.
-        val list = XImportCollector.results().mapIndexed { i, f -> f.copy(addedAt = now - i) }
-        val added = FavoriteStore.addAllAtEnd(context, list)
+        saveImported()
+        XImportCollector.finish()
+        restoreMainTab()
         importStatus = null
-        AppLog.log("收藏", "從 X 匯入：找到 " + list.size + " 部，新增 " + added +
-            (if (stopped) "（手動停止）" else ""))
+        val found = importRun[1]
+        val added = importRun[2]
+        AppLog.log("收藏", "從 X 匯入：找到 " + found + " 部，新增 " + added +
+            (if (stopped) "（停止）" else ""))
         Toast.makeText(context,
-            if (list.isEmpty()) "沒有找到影片。請把診斷記錄的「收藏」行傳給開發者。"
-            else "匯入完成：找到 " + list.size + " 部，新增 " + added + " 部（已存在的略過）",
+            if (found == 0) "沒有找到影片。請把診斷記錄的「收藏」行傳給開發者。"
+            else "匯入完成：找到 " + found + " 部，新增 " + added + " 部（已存在的略過）",
             Toast.LENGTH_LONG).show()
     }
 
-    fun importTick(run: Int, ticks: Int) {
+    fun importTick(run: Int, ticks: Int, path: String) {
         if (importRun[0] != run) return
-        importStatus = XImportCollector.status
-        // The hidden page has served its purpose once X's own request was seen.
-        if (!XImportCollector.waitingForRequest) dropImportWeb()
+        saveImported()
+        importStatus = if (XImportCollector.waitingForRequest) "正在連線 X…"
+            else "背景匯入中… 已加入 " + importRun[2] + " 部（找到 " + importRun[1] + "）"
+        // X's own list request was captured: the page can go back to where it was.
+        if (!XImportCollector.waitingForRequest) restoreMainTab()
         when {
             XImportCollector.done -> finishImport(run, false)
+            XImportCollector.waitingForRequest && ticks == 15 -> {
+                AppLog.log("收藏", "匯入：15 秒沒取得清單請求，重新開一次清單")
+                spaNavigate("/home")
+                host.postDelayed({ spaNavigate(path) }, 1_500L)
+                host.postDelayed({ importTick(run, ticks + 1, path) }, 1_000L)
+            }
             XImportCollector.waitingForRequest && ticks >= 40 -> {
                 AppLog.log("收藏", "匯入：40 秒內沒有取得 X 清單請求")
                 finishImport(run, true)
             }
-            else -> host.postDelayed({ importTick(run, ticks + 1) }, 1_000L)
+            else -> host.postDelayed({ importTick(run, ticks + 1, path) }, 1_000L)
         }
     }
 
     fun startImport(path: String) {
+        val main = tabs.firstOrNull() ?: return
+        if (activeId != main.id) selectTab(main)
+        closeStrayTabs(emptySet())
         val run = ++importRun[0]
-        dropImportWeb()
+        importRun[1] = 0; importRun[2] = 0
         XImportCollector.start(likes = path.contains("like", true))
-        importStatus = XImportCollector.status
+        importStatus = "正在連線 X…"
         AppLog.log("收藏", "開始從 X 匯入（背景） " + path)
-        // A hidden page behind the browser, only to let X make its list request once.
-        val hidden = WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            currentWebView()?.settings?.userAgentString?.let { settings.userAgentString = it }
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(
-                    view: WebView?, request: WebResourceRequest?
-                ): WebResourceResponse? {
-                    if (request != null) XImportCollector.onRequest(request)
-                    return null
-                }
-            }
-        }
-        importWeb[0] = hidden
-        host.addView(hidden, 0, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        hidden.loadUrl("https://x.com" + path)
-        host.postDelayed({ importTick(run, 0) }, 1_000L)
+        // Open the list briefly so X makes its own list request (headers + query ID);
+        // after that the app pages through it alone and the page returns to where it was.
+        val here = runCatching { java.net.URI(main.url).path.orEmpty() }.getOrDefault("")
+        importReturn[0] = here.ifBlank { "/home" }.takeIf { it != path } ?: "/home"
+        spaNavigate("/home")
+        host.postDelayed({ if (importRun[0] == run) spaNavigate(path) }, 1_500L)
+        host.postDelayed({ importTick(run, 0, path) }, 1_000L)
     }
 
     LaunchedEffect(importRequest) {

@@ -28,13 +28,21 @@ internal object XImportCollector {
     /** [likes]: the Likes list (operation name contains "Like"), else Bookmarks. */
     @Synchronized fun start(likes: Boolean) {
         generation++
-        items.clear(); captured = false; cancelled = false; done = false
+        items.clear(); drained = 0; captured = false; cancelled = false; done = false
         wanted = Regex(if (likes) "Like" else "Bookmark", RegexOption.IGNORE_CASE)
         status = "正在連線 X…"
         active = true
     }
     @Synchronized fun cancel() { cancelled = true }
-    @Synchronized fun results(): List<Favorite> { active = false; return items.values.toList() }
+    private var drained = 0
+    /** Items found since the last call (saved to 我的收藏 as the import goes). */
+    @Synchronized fun drain(): List<Favorite> {
+        val all = items.values.toList()
+        val fresh = all.drop(drained)
+        drained = all.size
+        return fresh
+    }
+    @Synchronized fun finish() { active = false }
     @Synchronized fun count() = items.size
     val waitingForRequest get() = active && !captured
 
