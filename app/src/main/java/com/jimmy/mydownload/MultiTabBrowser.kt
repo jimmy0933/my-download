@@ -103,7 +103,7 @@ private val BrowserGreen = Color(0xFF27DBB3)
  * orientation. Either action can be absent (e.g. no video to download yet).
  */
 @Composable
-private fun BoxScope.MovableVideoControls(
+internal fun BoxScope.MovableVideoControls(
     containerWidth: Int,
     containerHeight: Int,
     opacityPercent: Int,
@@ -223,6 +223,9 @@ private fun BoxScope.MovableVideoControls(
         }
     }
 }
+
+/** [openRequest] value that reloads the current page instead of opening a path. */
+internal const val RELOAD_REQUEST = "::reload"
 
 private class TabViewState(record: BrowserTabRecord) {
     val id: String = record.id
@@ -2623,6 +2626,13 @@ fun MultiTabBrowser(
     var fullscreenLandscapePosition by remember(context) {
         mutableStateOf(DownloadSettings.floatingFullscreenPosition(context, true))
     }
+    // The pill may have been moved on another page (我的收藏 / 下載管理 / 設定).
+    LaunchedEffect(visible) {
+        if (visible) {
+            fullscreenPortraitPosition = DownloadSettings.floatingFullscreenPosition(context, false)
+            fullscreenLandscapePosition = DownloadSettings.floatingFullscreenPosition(context, true)
+        }
+    }
 
     val session = remember(context) { BrowserStore.loadSession(context) }
     val tabs = remember(context) {
@@ -3953,7 +3963,8 @@ fun MultiTabBrowser(
     LaunchedEffect(openRequest) {
         val path = openRequest ?: return@LaunchedEffect
         onOpenHandled()
-        if (tabs.isNotEmpty()) openMainPath(path)
+        if (path == RELOAD_REQUEST) currentWebView()?.reload()
+        else if (tabs.isNotEmpty()) openMainPath(path)
     }
 
     DisposableEffect(context, host) {
@@ -4320,64 +4331,18 @@ fun MultiTabBrowser(
     Column(modifier.background(BrowserNavy)) {
         // Switching fullscreen only changes layout; AndroidView still owns the
         // same live host/WebView instance and retains playback state.
-        if (!browserVideoFullscreen && !nativeFull) Row(
-            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            // X-only app: no address bar, no tabs. Every action is one tap.
-            IconButton(
-                onClick = { goBackPreservingScroll() },
-                enabled = selected.canBack || selected.parentTabId != null ||
-                    popupParents.containsKey(selected.id),
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "上一頁",
-                    modifier = Modifier.size(24.dp))
-            }
-            IconButton(
-                onClick = { openMainPath("/home") },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.Home, "X 首頁",
-                    tint = BrowserGreen, modifier = Modifier.size(26.dp))
-            }
-            IconButton(
-                onClick = { openMainPath("/i/bookmarks") },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.Bookmark, "X 收藏",
-                    tint = BrowserGreen, modifier = Modifier.size(26.dp))
-            }
-            IconButton(
-                onClick = { currentWebView()?.reload() },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.Refresh, "重新整理",
-                    modifier = Modifier.size(24.dp))
-            }
-            IconButton(
-                onClick = { currentFavorites() },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.Star, "我的收藏",
-                    tint = Color(0xFFFFC83D), modifier = Modifier.size(24.dp))
-            }
-            IconButton(
-                onClick = { currentDownloads() },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.VideoLibrary, "下載管理",
-                    tint = BrowserGreen, modifier = Modifier.size(26.dp))
-            }
-            IconButton(
-                onClick = { currentSettings() },
-                modifier = Modifier.size(46.dp)
-            ) {
-                Icon(Icons.Default.Settings, "設定",
-                    modifier = Modifier.size(24.dp))
-            }
-        }
+        if (!browserVideoFullscreen && !nativeFull) AppTopBar(
+            page = 0,
+            canBack = selected.canBack || selected.parentTabId != null ||
+                popupParents.containsKey(selected.id),
+            onBack = { goBackPreservingScroll() },
+            onHome = { openMainPath("/home") },
+            onBookmarks = { openMainPath("/i/bookmarks") },
+            onRefresh = { currentWebView()?.reload() },
+            onFavorites = { currentFavorites() },
+            onDownloads = { currentDownloads() },
+            onSettings = { currentSettings() }
+        )
         if (!browserVideoFullscreen && !nativeFull && selected.progress in 1..99) {
             LinearProgressIndicator(
                 progress = { selected.progress / 100f },
@@ -4602,7 +4567,7 @@ fun MultiTabBrowser(
                 visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
                     nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
             }
-            if (showFullscreenControl || showDownloadControl || pillEntry != null) {
+            if (visible) {
                 val landscape = viewportWidth > viewportHeight
                 MovableVideoControls(
                     containerWidth = viewportWidth,
