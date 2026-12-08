@@ -3352,6 +3352,7 @@ fun MultiTabBrowser(
             ): WebResourceResponse? {
                 if (request == null) return null
                 val resource = request.url.toString()
+                XActions.observe(request)
                 if (XImportCollector.active) XImportCollector.onRequest(request)
                 if (BrowserVideoDiscovery.kind(resource) != null &&
                     !AdPageFilter.blocks(resource)) {
@@ -4357,9 +4358,14 @@ fun MultiTabBrowser(
                             val entry = nativeStreams[nativeTab.id]
                             if (entry != null && entry.pageUrl == nativeTab.url) {
                                 if (FavoriteStore.contains(context, entry.mediaId)) {
+                                    val removed = FavoriteStore.all(context).firstOrNull { it.mediaId == entry.mediaId }
                                     FavoriteStore.remove(context, entry.mediaId)
                                     AppLog.log("收藏", "移出我的收藏 " + entry.mediaId)
-                                    Toast.makeText(context, "已移出我的收藏（X 的喜歡、書籤不變）",
+                                    XActions.unlikeAndUnbookmark(removed?.postUrl ?: nativeTab.url,
+                                        currentWebView()?.settings?.userAgentString.orEmpty())
+                                    nativeLiked[nativeTab.id] = false
+                                    nativeBookmarked[nativeTab.id] = false
+                                    Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤",
                                         Toast.LENGTH_SHORT).show()
                                 } else {
                                     val avatar = nativeAvatar[nativeTab.id]
@@ -4374,6 +4380,14 @@ fun MultiTabBrowser(
                                         fallbackAudio = entry.stream.fallbackAudio,
                                         addedAt = System.currentTimeMillis()
                                     ))
+                                    // Preview picture: the video's poster on the page.
+                                    webViews[nativeTab.id]?.evaluateJavascript(
+                                        "(function(){var v=document.querySelector('video');var p=v&&v.poster;" +
+                                            "if(!p){var i=document.querySelector('img[src*=\"video_thumb\"]');p=i&&i.src;}return p||'';})()"
+                                    ) { raw ->
+                                        val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
+                                        if (poster.startsWith("http")) FavoriteStore.setThumb(context, entry.mediaId, poster)
+                                    }
                                     AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
                                         " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
                                     // Also like + bookmark on X (only if not already on).

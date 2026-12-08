@@ -402,3 +402,5 @@
 - `Favorite.thumb` 新欄位；重新匯入會替舊項目補上預覽圖。
 - 匯入分頁：游標也接受 `cursor_type`、cursor-bottom 底下任意 `value`、原始文字搜尋；找不到時記錄「沒有下一頁游標」與片段。
 - 收藏清單右上角可切換 3 欄 / 單排（記在 favorites_ui.columns）。
+- 手動加入（播放器 ☆）時從頁面 `video.poster` 取預覽圖（`FavoriteStore.setThumb`）。
+- 移出我的收藏 → `XActions.unlikeAndUnbookmark`：直接 POST X GraphQL `UnfavoriteTweet`、`DeleteBookmark`（cookie＋ct0 csrf＋web bearer；queryId 由 `XActions.observe` 從 X 自己的請求學習，有預設值）。結果記在「收藏」記錄。

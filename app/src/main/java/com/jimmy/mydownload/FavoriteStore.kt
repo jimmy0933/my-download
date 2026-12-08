@@ -81,6 +81,13 @@ object FavoriteStore {
     }
 
     @Synchronized
+    fun setThumb(context: Context, mediaId: String, thumb: String) {
+        val list = all(context)
+        if (list.none { it.mediaId == mediaId && it.thumb != thumb }) return
+        save(context, list.map { if (it.mediaId == mediaId) it.copy(thumb = thumb) else it })
+    }
+
+    @Synchronized
     fun remove(context: Context, mediaId: String) {
         save(context, all(context).filter { it.mediaId != mediaId })
     }
