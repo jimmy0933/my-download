@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Layers
@@ -111,9 +112,8 @@ private fun BoxScope.MovableVideoControls(
     showDownload: Boolean,
     showFullscreen: Boolean,
     showManager: Boolean = false,
-    /** null: no clip to save; true/false: the clip on screen is / is not in 我的收藏. */
-    favorite: Boolean? = null,
-    onFavorite: () -> Unit = {},
+    showFavorites: Boolean = false,
+    onFavorites: () -> Unit = {},
     onMove: (FloatingDownloadPosition) -> Unit,
     onMoveFinished: (FloatingDownloadPosition) -> Unit,
     onDownload: () -> Unit,
@@ -187,13 +187,11 @@ private fun BoxScope.MovableVideoControls(
                     modifier = Modifier.size(25.dp))
             }
         }
-        if (favorite != null) {
-            IconButton(onClick = onFavorite, modifier = Modifier.size(46.dp)) {
-                Icon(
-                    if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
-                    tint = Color(0xFFFFC83D), modifier = Modifier.size(27.dp)
-                )
+        if (showFavorites) {
+            // Opens the 我的收藏 page.
+            IconButton(onClick = onFavorites, modifier = Modifier.size(46.dp)) {
+                Icon(Icons.Default.Favorite, contentDescription = "我的收藏",
+                    tint = Color(0xFFFF5C7A), modifier = Modifier.size(26.dp))
             }
         }
         if (showManager) {
@@ -4420,10 +4418,13 @@ fun MultiTabBrowser(
                         stream = nativeEntry.stream,
                         timelineLift = xDisplayOptions.nativeTimelineLift,
                         loading = nativeEntry.pageUrl != selected.url,
-                        // Only the 我的收藏 ☆ (in the pill); X's own like/bookmark buttons are not shown.
+                        // Only the 我的收藏 ☆; X's own like/bookmark buttons are not shown.
                         liked = null,
                         bookmarked = null,
-                        favorite = null,
+                        favorite = run {
+                            FavoriteStore.version.intValue
+                            FavoriteStore.contains(context, nativeEntry.mediaId)
+                        },
                         onFavorite = { toggleNativeFavorite(nativeTab) },
                         onLike = { tapNativeAction(nativeTab, "like") },
                         onBookmark = { tapNativeAction(nativeTab, "bm") },
@@ -4601,11 +4602,7 @@ fun MultiTabBrowser(
                 visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
                     nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
             }
-            val pillFavorite = pillEntry?.let {
-                FavoriteStore.version.intValue
-                FavoriteStore.contains(context, it.mediaId)
-            }
-            if (showFullscreenControl || showDownloadControl || pillFavorite != null) {
+            if (showFullscreenControl || showDownloadControl || pillEntry != null) {
                 val landscape = viewportWidth > viewportHeight
                 MovableVideoControls(
                     containerWidth = viewportWidth,
@@ -4617,8 +4614,8 @@ fun MultiTabBrowser(
                     showDownload = showDownloadControl,
                     showFullscreen = showFullscreenControl,
                     showManager = true,
-                    favorite = pillFavorite,
-                    onFavorite = { toggleNativeFavorite(selected) },
+                    showFavorites = true,
+                    onFavorites = { currentFavorites() },
                     onMove = { moved ->
                         if (landscape) fullscreenLandscapePosition = moved
                         else fullscreenPortraitPosition = moved
