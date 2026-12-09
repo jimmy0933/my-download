@@ -134,6 +134,48 @@ internal object NativePlayerCache {
     }
 }
 
+/** Where each clip was left this session (by stream URL), to continue from there. */
+internal object NativeResume {
+    private val positions = android.util.LruCache<String, Long>(300)
+    fun get(url: String): Long = positions.get(url) ?: 0L
+    fun put(url: String, position: Long, duration: Long) {
+        if (url.isBlank()) return
+        // Not worth resuming the first seconds, nor a clip that was (almost) finished.
+        if (position < 3_000L || (duration > 0L && position > duration - 4_000L)) positions.remove(url)
+        else positions.put(url, position)
+    }
+}
+
+/** Downloads the first part of upcoming clips into [NativePlayerCache] (mp4 only). */
+@OptIn(UnstableApi::class)
+internal object NativePrefetch {
+    private val done = java.util.Collections.synchronizedSet(HashSet<String>())
+    suspend fun run(context: android.content.Context, urls: List<String>, userAgent: String) {
+        val cache = NativePlayerCache.get(context) ?: return
+        for (url in urls) {
+            if (!url.startsWith("https://", true) || !url.substringBefore('?').endsWith(".mp4", true)) continue
+            if (!done.add(url)) continue
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+                    .setDefaultRequestProperties(mapOf("Referer" to "https://x.com/", "Origin" to "https://x.com"))
+                if (userAgent.isNotBlank()) http.setUserAgent(userAgent)
+                val source = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(http)
+                    .createDataSource()
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(android.net.Uri.parse(url)).setLength(1_500_000L).build()
+                val writer = androidx.media3.datasource.cache.CacheWriter(source, spec, null, null)
+                try {
+                    kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+                        ?.invokeOnCompletion { writer.cancel() }
+                    writer.cache()
+                } catch (e: Exception) {
+                    done.remove(url)
+                }
+            }
+        }
+    }
+}
+
 /** Gesture / timeline math, the same as the My Player project's PlayerMath. */
 internal object NativePlayerMath {
     fun durationLabel(milliseconds: Long): String {
@@ -190,7 +232,9 @@ fun NativeXPlayer(
     avatarUrl: String? = null,
     onAvatar: () -> Unit = {},
     onSwipe: (Int) -> Unit,
-    onFailed: () -> Unit = {}
+    onFailed: () -> Unit = {},
+    /** Clips the user will likely swipe to next: their first MB are fetched ahead of time. */
+    prefetch: List<String> = emptyList()
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -245,6 +289,18 @@ fun NativeXPlayer(
             player.release()
         }
     }
+    // Remember where this clip was left (used when coming back to it).
+    DisposableEffect(player, stream) {
+        onDispose {
+            NativeResume.put(stream.video, player.currentPosition, player.duration)
+        }
+    }
+    // Fetch the start of the likely next clips into the cache, after this one is showing.
+    LaunchedEffect(prefetch, frames > 0) {
+        if (frames <= 0) return@LaunchedEffect
+        delay(1_200L)
+        NativePrefetch.run(context, prefetch.take(2), userAgent)
+    }
     DisposableEffect(player, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) player.pause()
@@ -258,6 +314,12 @@ fun NativeXPlayer(
     var currentMs by remember(stream) { mutableLongStateOf(0L) }
     var durationMs by remember(stream) { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
+    // Keep the screen on while a clip plays (it used to dim during long videos).
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(hostView, playing) {
+        hostView.keepScreenOn = playing
+        onDispose { hostView.keepScreenOn = false }
+    }
     var controlsVisible by remember(stream) { mutableStateOf(true) }
     var interaction by remember(stream) { mutableIntStateOf(0) }
     var switchHint by remember { mutableStateOf<Int?>(null) }
@@ -309,7 +371,12 @@ fun NativeXPlayer(
         }
         fun start(video: String, audio: String?) {
             val media = audio?.let { MergingMediaSource(source(video), source(it)) } ?: source(video)
-            player.setMediaSource(media)
+            // Back to a clip watched earlier in this session: continue where it was left.
+            val resume = NativeResume.get(video)
+            if (resume > 0L) {
+                player.setMediaSource(media, resume)
+                AppLog.log("原生播放", "從 " + NativePlayerMath.durationLabel(resume) + " 繼續")
+            } else player.setMediaSource(media)
             player.prepare()
             player.play()
             AppLog.log(

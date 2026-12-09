@@ -107,6 +107,7 @@ fun FavoritesScreen(
                     onOpenProfile("/" + current.handle)
                 }
             },
+            prefetch = listOfNotNull(favorites.getOrNull(playing + 1)?.video, favorites.getOrNull(playing - 1)?.video),
             onSwipe = { dir ->
                 val next = playing + dir
                 if (next in favorites.indices) playing = next
