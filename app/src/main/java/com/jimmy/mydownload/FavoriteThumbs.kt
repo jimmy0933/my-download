@@ -114,7 +114,7 @@ internal fun FavoriteThumb(favorite: Favorite, userAgent: String, modifier: Modi
     LaunchedEffect(current != null) {
         if (current != null) alpha.animateTo(1f, androidx.compose.animation.core.tween(220))
     }
-    Box(modifier.background(Color(0xFF1B2D40))) {
+    Box(modifier.background(Color(0xFF16181C))) {
         if (current != null) {
             Image(current, contentDescription = null, contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize()

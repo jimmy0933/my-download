@@ -313,7 +313,7 @@ fun SiteBrowser(
         else browser.goBack()
     }
 
-    Column(modifier.background(Color(0xFF091421))) {
+    Column(modifier.background(Color(0xFF000000))) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -364,11 +364,11 @@ fun SiteBrowser(
                             modifier = Modifier.offset { IntOffset(x, y) }
                                 .size(width = 70.dp, height = 31.dp)
                                 .clip(RoundedCornerShape(11.dp))
-                                .background(Color(0xE527DBB3))
+                                .background(Color(0xE51D9BF0))
                                 .clickable { currentDownload(tile.url) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("↓ 下載", color = Color(0xFF091421),
+                            Text("↓ 下載", color = Color(0xFF000000),
                                 fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
@@ -379,8 +379,8 @@ fun SiteBrowser(
                     onClick = { currentDownload(address) },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF27DBB3),
-                        contentColor = Color(0xFF091421)
+                        containerColor = Color(0xFF1D9BF0),
+                        contentColor = Color(0xFF000000)
                     )
                 ) {
                     Icon(Icons.Default.Download, contentDescription = null)

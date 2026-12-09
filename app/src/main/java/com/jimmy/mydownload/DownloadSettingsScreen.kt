@@ -47,7 +47,7 @@ private fun XVisibilitySetting(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, fontWeight = FontWeight.Medium)
-            Text(description, color = Color(0xFF9CAFC0),
+            Text(description, color = Color(0xFF71767B),
                 style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.width(10.dp))
@@ -141,24 +141,24 @@ fun DownloadSettingsScreen(
     }
 
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF091421))
+        Modifier.fillMaxSize().background(Color(0xFF000000))
             .verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp)
     ) {
         Text("設定", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Folder, null, tint = Color(0xFF27DBB3))
+                    Icon(Icons.Default.Folder, null, tint = Color(0xFF1D9BF0))
                     Spacer(Modifier.width(9.dp))
                     Text("下載位置", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                Text(folder, color = Color(0xFFB4C8D5))
+                Text(folder, color = Color(0xFF8B98A5))
                 Text("MP4 與 HLS 都儲存到指定資料夾；更改後僅影響新加入的下載。",
-                    style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CAFC0))
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFF71767B))
                 Button(
                     onClick = { picker.launch(null) },
                     modifier = Modifier.fillMaxWidth()
@@ -176,44 +176,44 @@ fun DownloadSettingsScreen(
                     ) { Text("還原預設位置") }
                 }
                 Text("Android 11 以上不能直接選根目錄或整個 Downloads，請使用其子資料夾。",
-                    style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CAFC0))
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFF71767B))
             }
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, null, tint = Color(0xFF27DBB3))
+                    Icon(Icons.Default.Security, null, tint = Color(0xFF1D9BF0))
                     Spacer(Modifier.width(9.dp))
                     Column(Modifier.weight(1f)) {
                         Text("阻擋廣告頁", style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold)
                         Text(if (adsBlocked) "已啟用" else "已停用",
-                            style = MaterialTheme.typography.bodySmall, color = Color(0xFF9CAFC0))
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFF71767B))
                     }
                     Switch(checked = adsBlocked, onCheckedChange = onBlockChange)
                 }
                 Text("啟用後會阻止常見廣告網域。另外，首頁、書籤、「讚」清單頁上任何跳到其他網站的連結或跳轉，一律會被擋下（不受此開關影響）。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall)
                 Text("廣告阻擋是輕量功能，無法保證清除全部廣告。若播放器或網站按鈕異常可關閉。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
             }
         }
 
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("浮動膠囊", style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFF27DBB3), fontWeight = FontWeight.Bold)
+                    color = Color(0xFF1D9BF0), fontWeight = FontWeight.Bold)
                 Text("每一頁都會顯示：綠色箭頭＝下載正在播的影片、影片庫＝下載管理、紅心＝我的收藏、右側＝全螢幕。拖曳可移動，直向、橫向各自記住位置。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall)
                 // Live preview of the pill at the chosen opacity.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     val pillShape = RoundedCornerShape(28.dp)
@@ -221,25 +221,25 @@ fun DownloadSettingsScreen(
                         modifier = Modifier
                             .alpha(downloadButtonOpacityPercent.coerceIn(10, 100) / 100f)
                             .clip(pillShape)
-                            .background(Color(0xE60B1826))
-                            .border(1.dp, Color(0xFF27DBB3).copy(alpha = 0.38f), pillShape)
+                            .background(Color(0xE616181C))
+                            .border(1.dp, Color(0xFF1D9BF0).copy(alpha = 0.38f), pillShape)
                             .padding(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
-                            Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF27DBB3)),
+                            Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF1D9BF0)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Download, null, tint = Color(0xFF091421),
+                            Icon(Icons.Default.Download, null, tint = Color(0xFF000000),
                                 modifier = Modifier.size(25.dp))
                         }
                         Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.VideoLibrary, null, tint = Color(0xFF27DBB3),
+                            Icon(Icons.Default.VideoLibrary, null, tint = Color(0xFF1D9BF0),
                                 modifier = Modifier.size(26.dp))
                         }
                         Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Fullscreen, null, tint = Color(0xFF27DBB3),
+                            Icon(Icons.Default.Fullscreen, null, tint = Color(0xFF1D9BF0),
                                 modifier = Modifier.size(28.dp))
                         }
                     }
@@ -248,7 +248,7 @@ fun DownloadSettingsScreen(
                     Text("膠囊透明度", modifier = Modifier.weight(1f),
                         fontWeight = FontWeight.Medium)
                     Text("${downloadButtonOpacityPercent}%",
-                        color = Color(0xFF27DBB3),
+                        color = Color(0xFF1D9BF0),
                         style = MaterialTheme.typography.titleMedium)
                 }
                 Slider(
@@ -261,31 +261,31 @@ fun DownloadSettingsScreen(
                     valueRange = 10f..100f, steps = 17
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("較透明 10%", color = Color(0xFF9CAFC0),
+                    Text("較透明 10%", color = Color(0xFF71767B),
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { onDownloadButtonOpacityChange(85) }) {
                         Text("預設 85%")
                     }
-                    Text("不透明 100%", color = Color(0xFF9CAFC0),
+                    Text("不透明 100%", color = Color(0xFF71767B),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF27DBB3))
+                    Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF1D9BF0))
                     Spacer(Modifier.width(9.dp))
                     Text("影片播放器", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
                 }
                 Text("下載管理按「播放」用的播放器。內建 My Player 可上下滑換下一部。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall)
                 Box {
                     OutlinedButton(
                         onClick = { playerMenuExpanded = true },
@@ -319,12 +319,12 @@ fun DownloadSettingsScreen(
                     }
                 }
                 Text("可選內建 My Player、系統預設、每次詢問，或已安裝的播放器。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
             }
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(
@@ -332,16 +332,16 @@ fun DownloadSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
                 Text("X 網頁顯示設定", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold, color = Color(0xFF27DBB3))
+                    fontWeight = FontWeight.Bold, color = Color(0xFF1D9BF0))
                 Text(
                     "只影響 App 內開啟的 X 網頁（首頁、清單等）。開關開啟代表隱藏。設定會自動儲存。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall
+                    color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall
                 )
-                HorizontalDivider(color = Color(0xFF304458))
+                HorizontalDivider(color = Color(0xFF2F3336))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("X 文字大小", style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                    Text("${xDisplayOptions.fontSizePercent}%", color = Color(0xFF27DBB3),
+                    Text("${xDisplayOptions.fontSizePercent}%", color = Color(0xFF1D9BF0),
                         style = MaterialTheme.typography.titleMedium)
                 }
                 Slider(
@@ -357,17 +357,17 @@ fun DownloadSettingsScreen(
                     valueRange = 80f..160f, steps = 7
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("較小 80%", color = Color(0xFF9CAFC0),
+                    Text("較小 80%", color = Color(0xFF71767B),
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = {
                         onXDisplayChange(xDisplayOptions.copy(fontSizePercent = 100))
                     }) { Text("恢復 100%") }
-                    Text("較大 160%", color = Color(0xFF9CAFC0),
+                    Text("較大 160%", color = Color(0xFF71767B),
                         style = MaterialTheme.typography.bodySmall)
                 }
                 Text("僅調整 X 網頁文字，不改變 App 選單大小。變更後返回網頁即可套用。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(color = Color(0xFF304458))
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider(color = Color(0xFF2F3336))
                 XVisibilitySetting(
                     title = "隱藏回覆按鈕",
                     description = "隱藏貼文底下的回覆圖示及數字，不會刪除回覆內容。",
@@ -392,11 +392,11 @@ fun DownloadSettingsScreen(
                     hidden = xDisplayOptions.hideShare,
                     onHiddenChange = { onXDisplayChange(xDisplayOptions.copy(hideShare = it)) }
                 )
-                HorizontalDivider(color = Color(0xFF304458))
+                HorizontalDivider(color = Color(0xFF2F3336))
                 Text("我的收藏", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
                 Text("把 X 上已按書籤或喜歡的影片，一次加到「我的收藏」。會切到瀏覽頁開啟該清單並自動往下捲到底，找到的影片依原順序加入（已存在的略過）。影片多時需要幾分鐘，可隨時按「停止並儲存」。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = { onImportX("/i/history") }, modifier = Modifier.weight(1f)) {
                         Text("匯入 X 書籤")
@@ -405,11 +405,11 @@ fun DownloadSettingsScreen(
                         Text("匯入 X 喜歡")
                     }
                 }
-                HorizontalDivider(color = Color(0xFF304458))
+                HorizontalDivider(color = Color(0xFF2F3336))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
                 Text("從清單點開的影片一律用內建播放器：點畫面中間播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；右側有喜歡、書籤，左下頭像可進作者主頁。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,7 +419,7 @@ fun DownloadSettingsScreen(
                     Text(
                         if (xDisplayOptions.nativeTimelineLift == 0) "最底部"
                         else "往上 ${xDisplayOptions.nativeTimelineLift} dp",
-                        color = Color(0xFF27DBB3), fontWeight = FontWeight.SemiBold
+                        color = Color(0xFF1D9BF0), fontWeight = FontWeight.SemiBold
                     )
                 }
                 Slider(
@@ -433,7 +433,7 @@ fun DownloadSettingsScreen(
                                         modifier = Modifier.fillMaxWidth()
                 )
                 Text("內建播放器的進度條與播放鈕離畫面底部的高度；往右拖越高（例如避開手機底部手勢列）。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Text("用哪個播放器", fontWeight = FontWeight.Medium)
                 Box {
                     OutlinedButton(
@@ -465,12 +465,12 @@ fun DownloadSettingsScreen(
                     }
                 }
                 Text("外部播放器（例如 VLC、MX Player）只播單一支影片，不能上下滑換片；看完按返回回到 App。",
-                    color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall)
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
             }
         }
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF142333)),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF16181C)),
             shape = RoundedCornerShape(20.dp)
         ) {
             Column(
@@ -478,7 +478,7 @@ fun DownloadSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Build, null, tint = Color(0xFF27DBB3))
+                    Icon(Icons.Default.Build, null, tint = Color(0xFF1D9BF0))
                     Spacer(Modifier.width(9.dp))
                     Text(
                         "影片修復",
@@ -492,7 +492,7 @@ fun DownloadSettingsScreen(
                         Text(
                             if (autoRepair) "啟用：下載完成後建立 MP4 快轉索引"
                             else "停用：先保留原始影片，之後可手動修復",
-                            color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall
+                            color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Switch(
@@ -505,14 +505,14 @@ fun DownloadSettingsScreen(
                 }
                 Text(
                     "只影響新加入的 HLS 下載。修復不設時間上限；若影片格式不支援，會顯示處理錯誤。",
-                    color = Color(0xFFB4C8D5), style = MaterialTheme.typography.bodySmall
+                    color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall
                 )
-                HorizontalDivider(color = Color(0xFF304458))
+                HorizontalDivider(color = Color(0xFF2F3336))
                 Text("手動修復已下載影片", fontWeight = FontWeight.Bold)
                 if (repairOptions.isEmpty()) {
                     Text(
                         "目前沒有需要修復的已完成影片。",
-                        color = Color(0xFF9CAFC0), style = MaterialTheme.typography.bodySmall
+                        color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall
                     )
                 } else {
                     Box {
@@ -545,7 +545,7 @@ fun DownloadSettingsScreen(
                             Text(
                                 selectedRepair.repairStatus,
                                 color = if (selectedRepair.repairStatus.startsWith("修復失敗"))
-                                    Color(0xFFFFB1A8) else Color(0xFF27DBB3),
+                                    Color(0xFFF4212E) else Color(0xFF1D9BF0),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -571,11 +571,11 @@ fun DownloadSettingsScreen(
                 }
                 Text(
                     "修復使用已下載的影片，不會重新下載。新 MP4 成功驗證後會自動刪除舊影片；修復失敗或暫停時不刪除。",
-                    color = Color(0xFF9CAFC0),
+                    color = Color(0xFF71767B),
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (repairResult.isNotBlank()) {
-                    Text(repairResult, color = Color(0xFF27DBB3),
+                    Text(repairResult, color = Color(0xFF1D9BF0),
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -677,7 +677,7 @@ fun DownloadSettingsScreen(
             )
         }
 
-        if (notice.isNotBlank()) Text(notice, color = Color(0xFF27DBB3))
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFFB1A8))
+        if (notice.isNotBlank()) Text(notice, color = Color(0xFF1D9BF0))
+        if (error.isNotBlank()) Text(error, color = Color(0xFFF4212E))
     }
 }

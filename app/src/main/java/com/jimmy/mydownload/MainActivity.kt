@@ -56,10 +56,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-private val Navy = Color(0xFF091421)
-private val Panel = Color(0xFF142333)
-private val Green = Color(0xFF27DBB3)
-private val Soft = Color(0xFFB4C8D5)
+private val Navy = Color(0xFF000000)
+private val Panel = Color(0xFF16181C)
+private val Green = Color(0xFF1D9BF0)
+private val Soft = Color(0xFF8B98A5)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -325,8 +325,12 @@ fun RootScreen(shared: String) {
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Green, background = Navy, surface = Panel,
-            onBackground = Color.White, onSurface = Color.White
+            primary = Green, onPrimary = Color.White,
+            secondary = Green, onSecondary = Color.White,
+            background = Navy, surface = Panel, surfaceVariant = Panel,
+            surfaceContainer = Panel, surfaceContainerHigh = Color(0xFF202327),
+            onBackground = Color(0xFFE7E9EA), onSurface = Color(0xFFE7E9EA),
+            onSurfaceVariant = Color(0xFF71767B), outline = Color(0xFF2F3336)
         )
     ) {
         Scaffold(
@@ -454,7 +458,7 @@ fun RootScreen(shared: String) {
                                         downloads = DownloadStore.read(context)
                                     }) {
                                         Icon(Icons.Default.Delete, "刪除",
-                                            tint = Color(0xFFFFB1A8))
+                                            tint = Color(0xFFF4212E))
                                     }
                                 }
                             }
@@ -630,7 +634,7 @@ fun RootScreen(shared: String) {
                                         }
                                     },
                                     colors = CardDefaults.cardColors(
-                                        containerColor = Color(0xFF23384B)
+                                        containerColor = Color(0xFF2F3336)
                                     )
                                 ) {
                                     Row(
@@ -689,7 +693,7 @@ private fun DownloadThumb(item: DownloadRecord) {
     }
     Box(
         Modifier.size(width = 80.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF0B1826)),
+            .background(Color(0xFF000000)),
         contentAlignment = Alignment.Center
     ) {
         val bitmap = frame
