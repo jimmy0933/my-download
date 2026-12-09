@@ -514,7 +514,7 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
     });
     const fill=document.createElement('div');
     Object.assign(fill.style,{
-      height:'100%',width:'0%',background:'#27DBB3',
+      height:'100%',width:'0%',background:'#1D9BF0',
       borderRadius:'5px'
     });
     line.appendChild(fill);zone.appendChild(line);

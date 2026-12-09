@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Star
@@ -94,9 +96,9 @@ import java.util.LinkedHashMap
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
 
-private val BrowserNavy = Color(0xFF091421)
-private val BrowserPanel = Color(0xFF142333)
-private val BrowserGreen = Color(0xFF27DBB3)
+private val BrowserNavy = Color(0xFF000000)
+private val BrowserPanel = Color(0xFF16181C)
+private val BrowserGreen = Color(0xFF1D9BF0)
 
 
 /**
@@ -158,8 +160,8 @@ internal fun BoxScope.MovableVideoControls(
             }
             .shadow(8.dp, shape)
             .clip(shape)
-            .background(Color(0xE60B1826))
-            .border(1.dp, BrowserGreen.copy(alpha = 0.38f), shape)
+            .background(Color(0xE616181C))
+            .border(1.dp, Color(0xFF2F3336), shape)
             .padding(horizontal = 5.dp, vertical = 5.dp)
             .pointerInput(rangeX, rangeY) {
                 var dragPosition = currentPosition ?: currentDefault
@@ -184,7 +186,7 @@ internal fun BoxScope.MovableVideoControls(
                 modifier = Modifier.size(46.dp),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = BrowserGreen, contentColor = BrowserNavy
+                    containerColor = BrowserGreen, contentColor = Color.White
                 ),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 contentPadding = PaddingValues(0.dp)
@@ -204,7 +206,7 @@ internal fun BoxScope.MovableVideoControls(
                 Icon(
                     if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
-                    tint = if (favorite) Color(0xFFFF4F79) else Color(0xFFFFB3C4),
+                    tint = if (favorite) Color(0xFFF91880) else Color(0xFFE7E9EA),
                     modifier = Modifier.size(26.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }
                 )
             }
@@ -212,8 +214,8 @@ internal fun BoxScope.MovableVideoControls(
         if (showFavorites) {
             // Opens the 我的收藏 page (a gallery, not a heart: the heart adds/removes).
             IconButton(onClick = onFavorites, modifier = Modifier.size(46.dp)) {
-                Icon(Icons.Default.Collections, contentDescription = "我的收藏",
-                    tint = Color(0xFFFFC83D), modifier = Modifier.size(25.dp))
+                Icon(Icons.Outlined.Collections, contentDescription = "我的收藏",
+                    tint = Color(0xFFE7E9EA), modifier = Modifier.size(25.dp))
             }
         }
         if (showManager) {
@@ -224,9 +226,9 @@ internal fun BoxScope.MovableVideoControls(
                 modifier = Modifier.size(46.dp)
             ) {
                 Icon(
-                    Icons.Default.VideoLibrary,
+                    Icons.Outlined.VideoLibrary,
                     contentDescription = "下載管理（已下載的影片）",
-                    tint = BrowserGreen, modifier = Modifier.size(26.dp)
+                    tint = Color(0xFFE7E9EA), modifier = Modifier.size(25.dp)
                 )
             }
         }
@@ -239,7 +241,7 @@ internal fun BoxScope.MovableVideoControls(
                     if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                     contentDescription = if (fullscreen) "退出全螢幕，拖曳可移動按鈕"
                         else "切換全螢幕，拖曳可移動按鈕",
-                    tint = BrowserGreen, modifier = Modifier.size(28.dp)
+                    tint = Color(0xFFE7E9EA), modifier = Modifier.size(27.dp)
                 )
             }
         }
@@ -4443,7 +4445,7 @@ fun MultiTabBrowser(
             importStatus?.let { status ->
                 Row(
                     Modifier.align(Alignment.TopCenter).padding(10.dp)
-                        .background(Color(0x99142333), RoundedCornerShape(14.dp))
+                        .background(Color(0xE616181C), RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -4466,7 +4468,7 @@ fun MultiTabBrowser(
                     Text("開啟網站", style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold)
                     Text("從常用網站開始，或在上方輸入網址與搜尋文字。",
-                        color = Color(0xFFA9BDCB))
+                        color = Color(0xFF8B98A5))
                     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         Button(onClick = { navigate("https://x.com/") }) { Text("X") }
                         Button(onClick = { navigate(BrowserAddress.DEFAULT_SITE) }) { Text("AV01") }
@@ -4495,7 +4497,7 @@ fun MultiTabBrowser(
                         ) {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {
                                 Text(bookmark.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(bookmark.url, color = Color(0xFFA9BDCB),
+                                Text(bookmark.url, color = Color(0xFF8B98A5),
                                     maxLines = 1, style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -4520,7 +4522,7 @@ fun MultiTabBrowser(
                             Modifier.offset { IntOffset(x, y) }
                                 .size(width = 36.dp, height = 34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xEA27DBB3))
+                                .background(Color(0xEA1D9BF0))
                                 .alpha(downloadButtonOpacityPercent.coerceIn(10, 100) / 100f)
                                 .clickable { currentDownload(tile.url) },
                             contentAlignment = Alignment.Center
@@ -4551,7 +4553,7 @@ fun MultiTabBrowser(
                             Modifier.offset { IntOffset(x, y) }
                                 .size(37.dp, 35.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xEA27DBB3))
+                                .background(Color(0xEA1D9BF0))
                                 .alpha(downloadButtonOpacityPercent.coerceIn(10, 100) / 100f)
                                 .clickable { offerDetectedVideo(video) },
                             contentAlignment = Alignment.Center
@@ -4664,8 +4666,8 @@ fun MultiTabBrowser(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (activeId == tab.id) Color(0xFF2B4B5C)
-                                    else Color(0xFF203548)
+                                    if (activeId == tab.id) Color(0xFF2F3336)
+                                    else Color(0xFF2F3336)
                                 ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -4683,7 +4685,7 @@ fun MultiTabBrowser(
                                 Text(
                                     tab.url,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFB1C2CC),
+                                    color = Color(0xFF8B98A5),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -4775,7 +4777,7 @@ fun MultiTabBrowser(
                         items(matches, key = { it.url }) { bookmark ->
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF213548)),
+                                    .background(Color(0xFF2F3336)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(
@@ -4787,7 +4789,7 @@ fun MultiTabBrowser(
                                     Text(bookmark.title, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis)
                                     Text(bookmark.category + " · " + bookmark.url,
-                                        color = Color(0xFFB0C1CD),
+                                        color = Color(0xFF8B98A5),
                                         maxLines = 1, style = MaterialTheme.typography.bodySmall)
                                 }
                                 IconButton(onClick = {
@@ -4812,7 +4814,7 @@ fun MultiTabBrowser(
                         items(matches, key = { it.url }) { visit ->
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF213548)),
+                                    .background(Color(0xFF2F3336)),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(
@@ -4823,7 +4825,7 @@ fun MultiTabBrowser(
                                 ) {
                                     Text(visit.title.ifBlank { BrowserAddress.displayName(visit.url) },
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(visit.url, color = Color(0xFFB0C1CD),
+                                    Text(visit.url, color = Color(0xFF8B98A5),
                                         maxLines = 1, style = MaterialTheme.typography.bodySmall)
                                 }
                                 IconButton(onClick = {

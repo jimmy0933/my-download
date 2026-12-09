@@ -19,13 +19,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,7 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val BarGreen = Color(0xFF27DBB3)
+private val BarGreen = Color(0xFF1D9BF0)
 
 /**
  * The one toolbar shown on every page (browser, 我的收藏, 下載管理, 設定).
@@ -60,11 +64,11 @@ private fun BarButton(
     label: String,
     selected: Boolean = false,
     enabled: Boolean = true,
-    tint: Color = Color(0xFFDCE7F0),
+    tint: Color = Color(0xFFE7E9EA),
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(
-        if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent, label = "barBg")
+        if (selected) Color(0xFF1D9BF0).copy(alpha = 0.16f) else Color.Transparent, label = "barBg")
     Box(
         Modifier.size(44.dp).clip(CircleShape).background(bg)
             .clickable(enabled = enabled, onClick = onClick),
@@ -88,21 +92,25 @@ internal fun AppTopBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier.fillMaxWidth().height(52.dp)
-            .background(Color(0xFF0D1B2A))
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        BarButton(Icons.AutoMirrored.Filled.ArrowBack, "上一頁", enabled = canBack, onClick = onBack)
-        BarButton(Icons.Default.Home, "X 首頁", tint = BarGreen, onClick = onHome)
-        BarButton(Icons.Default.Bookmark, "X 收藏", tint = BarGreen, onClick = onBookmarks)
-        BarButton(Icons.Default.Refresh, "重新整理", onClick = onRefresh)
-        BarButton(Icons.Default.Collections, "我的收藏", selected = page == 3,
-            tint = Color(0xFFFFC83D), onClick = onFavorites)
-        BarButton(Icons.Default.VideoLibrary, "下載管理", selected = page == 1,
-            tint = BarGreen, onClick = onDownloads)
-        BarButton(Icons.Default.Settings, "設定", selected = page == 2, onClick = onSettings)
+    val text = Color(0xFFE7E9EA)
+    Column(modifier.fillMaxWidth().background(Color.Black)) {
+        Row(
+            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            // Line icons; the current page's icon is filled (as on X).
+            BarButton(Icons.AutoMirrored.Outlined.ArrowBack, "上一頁", enabled = canBack, tint = text, onClick = onBack)
+            BarButton(Icons.Outlined.Home, "X 首頁", tint = text, onClick = onHome)
+            BarButton(Icons.Outlined.BookmarkBorder, "X 書籤", tint = text, onClick = onBookmarks)
+            BarButton(Icons.Outlined.Refresh, "重新整理", tint = text, onClick = onRefresh)
+            BarButton(if (page == 3) Icons.Filled.Collections else Icons.Outlined.Collections,
+                "我的收藏", selected = page == 3, tint = text, onClick = onFavorites)
+            BarButton(if (page == 1) Icons.Filled.VideoLibrary else Icons.Outlined.VideoLibrary,
+                "下載管理", selected = page == 1, tint = text, onClick = onDownloads)
+            BarButton(if (page == 2) Icons.Filled.Settings else Icons.Outlined.Settings,
+                "設定", selected = page == 2, tint = text, onClick = onSettings)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF2F3336)))
     }
 }

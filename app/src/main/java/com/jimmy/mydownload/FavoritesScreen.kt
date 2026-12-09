@@ -124,7 +124,7 @@ fun FavoritesScreen(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = gridState,
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0B1826)),
+        modifier = Modifier.fillMaxSize().background(Color(0xFF000000)),
         contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -139,7 +139,7 @@ fun FavoritesScreen(
                     }) {
                         Icon(if (columns == 3) Icons.Default.ViewAgenda else Icons.Default.GridView,
                             contentDescription = if (columns == 3) "切換成單排" else "切換成 3 欄",
-                            tint = Color(0xFFB4C8D5))
+                            tint = Color(0xFF8B98A5))
                     }
                 }
             }
@@ -149,7 +149,7 @@ fun FavoritesScreen(
                 Modifier.animateItem().fillMaxWidth()
                     .aspectRatio(if (columns == 1) 1f else 0.75f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF142333))
+                    .background(Color(0xFF16181C))
                     .clickable { playing = index }
             ) {
                 FavoriteThumb(favorite, userAgent, Modifier.fillMaxSize())

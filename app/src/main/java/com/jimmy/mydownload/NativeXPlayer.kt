@@ -113,7 +113,7 @@ data class NativeXStream(
 /** The stream found for one viewer page, and the X media ID it belongs to. */
 data class NativeEntry(val pageUrl: String, val stream: NativeXStream, val mediaId: String)
 
-private val PlayerAccent = Color(0xFF91A9FF)
+private val PlayerAccent = Color(0xFF1D9BF0)
 
 /**
  * One disk cache shared by every native player: going back to a clip (上一則 / Back from a
