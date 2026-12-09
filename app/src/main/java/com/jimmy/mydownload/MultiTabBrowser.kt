@@ -202,7 +202,11 @@ internal fun BoxScope.MovableVideoControls(
                 pop.snapTo(0.7f)
                 pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.4f, stiffness = 500f))
             }
-            IconButton(onClick = onFavorite, modifier = Modifier.size(46.dp)) {
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            IconButton(onClick = {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                onFavorite()
+            }, modifier = Modifier.size(46.dp)) {
                 Icon(
                     if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
