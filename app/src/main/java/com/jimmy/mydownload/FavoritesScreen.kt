@@ -70,6 +70,22 @@ fun FavoritesScreen(
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
     }
 
+    // Kept above the player branch so the list keeps its place while a clip plays.
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    // Back from the player: the list stops at the clip that was on screen (after up/down
+    // swipes too), also after a trip to an author's profile.
+    androidx.compose.runtime.LaunchedEffect(playing) {
+        if (playing >= 0) {
+            FavoritesListMemory.lastIndex = playing
+        } else if (FavoritesListMemory.lastIndex >= 0) {
+            val target = FavoritesListMemory.lastIndex.coerceAtMost((favorites.size - 1).coerceAtLeast(0))
+            FavoritesListMemory.lastIndex = -1
+            if (favorites.isNotEmpty()) {
+                androidx.compose.runtime.withFrameNanos { }
+                gridState.scrollToItem(target + 1) // +1: the title row
+            }
+        }
+    }
     val current = favorites.getOrNull(playing)
     ImmersiveWhile(current != null && isLandscapeScreen())
     androidx.compose.runtime.LaunchedEffect(current) {
@@ -107,6 +123,7 @@ fun FavoritesScreen(
     var columns by remember { mutableIntStateOf(prefs.getInt("columns", 3).let { if (it == 1) 1 else 3 }) }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
+        state = gridState,
         modifier = Modifier.fillMaxSize().background(Color(0xFF0B1826)),
         contentPadding = PaddingValues(10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -159,4 +176,9 @@ fun FavoritesScreen(
             }
         }
     }
+}
+
+/** The clip last played from 我的收藏, so the list returns to it. */
+internal object FavoritesListMemory {
+    @Volatile var lastIndex = -1
 }
