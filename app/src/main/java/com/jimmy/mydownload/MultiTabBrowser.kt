@@ -4413,6 +4413,7 @@ fun MultiTabBrowser(
                     NativeXPlayer(
                         stream = nativeEntry.stream,
                         timelineLift = xDisplayOptions.nativeTimelineLift,
+                        timelineThickness = xDisplayOptions.nativeTimelineThickness,
                         loading = nativeEntry.pageUrl != selected.url,
                         // Only the 我的收藏 ☆; X's own like/bookmark buttons are not shown.
                         liked = null,

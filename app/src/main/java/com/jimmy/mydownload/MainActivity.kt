@@ -480,6 +480,7 @@ fun RootScreen(shared: String) {
                             userAgent = defaultUserAgent,
                             modifier = Modifier.fillMaxSize().background(Color.Black),
                             timelineLift = xDisplayOptions.nativeTimelineLift,
+                            timelineThickness = xDisplayOptions.nativeTimelineThickness,
                             onSwipe = { dir ->
                                 val next = playable.getOrNull(index + dir)
                                 if (next != null) playingDownload = next.id

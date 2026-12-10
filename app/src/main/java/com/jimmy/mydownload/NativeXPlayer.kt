@@ -222,6 +222,7 @@ fun NativeXPlayer(
     modifier: Modifier = Modifier,
     loading: Boolean = false,
     timelineLift: Int = 0,
+    timelineThickness: Int = 4,
     liked: Boolean? = null,
     bookmarked: Boolean? = null,
     /** The app's own favourite ("我的收藏"); null hides the button. */
@@ -718,7 +719,8 @@ fun NativeXPlayer(
                                     showControls()
                                 }
                             },
-                            touchHeight = if (isLandscape) 64.dp else 80.dp
+                            touchHeight = if (isLandscape) 64.dp else 80.dp,
+                            thickness = timelineThickness
                         )
                     }
                 }
@@ -727,10 +729,12 @@ fun NativeXPlayer(
     }
 }
 
-/** My Player's thin timeline: a 4dp line with a large transparent touch target. */
+/** My Player's thin timeline: a line ([thickness] dp, set in 設定) with a large touch target. */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight: Dp) {
+private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight: Dp, thickness: Int = 4) {
+    val line = thickness.coerceIn(2, 12).dp
+    val knob = (thickness.coerceIn(2, 12) * 2 + 6).dp
     val played = PlayerAccent
     val unplayed = Color.White.copy(alpha = .28f)
     Slider(
@@ -740,9 +744,9 @@ private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight:
         colors = SliderDefaults.colors(
             thumbColor = played, activeTrackColor = played, inactiveTrackColor = unplayed
         ),
-        thumb = { Box(Modifier.size(12.dp).background(played, CircleShape)) },
+        thumb = { Box(Modifier.size(knob).background(played, CircleShape)) },
         track = { state ->
-            Box(Modifier.fillMaxWidth().height(4.dp).background(unplayed, CircleShape)) {
+            Box(Modifier.fillMaxWidth().height(line).background(unplayed, CircleShape)) {
                 Box(
                     Modifier.fillMaxWidth(state.value.coerceIn(0f, 1f)).fillMaxHeight()
                         .background(played, CircleShape)
