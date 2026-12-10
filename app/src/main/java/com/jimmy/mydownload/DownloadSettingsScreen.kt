@@ -33,6 +33,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -408,7 +411,7 @@ fun DownloadSettingsScreen(
                 HorizontalDivider(color = Color(0xFF2F3336))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
-                Text("從清單點開的影片一律用內建播放器：點畫面中間播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；右側有喜歡、書籤，左下頭像可進作者主頁。",
+                Text("從清單點開的影片一律用內建播放器：點畫面中間播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；左下頭像可進作者主頁。",
                     color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth(),
@@ -433,6 +436,35 @@ fun DownloadSettingsScreen(
                                         modifier = Modifier.fillMaxWidth()
                 )
                 Text("內建播放器的進度條與播放鈕離畫面底部的高度；往右拖越高（例如避開手機底部手勢列）。",
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("進度條粗細", fontWeight = FontWeight.Medium)
+                    Text("${xDisplayOptions.nativeTimelineThickness} dp",
+                        color = Color(0xFF1D9BF0), fontWeight = FontWeight.SemiBold)
+                }
+                // Preview of the line at the chosen thickness.
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .height(xDisplayOptions.nativeTimelineThickness.dp)
+                        .background(Color.White.copy(alpha = .28f), RoundedCornerShape(50))
+                ) {
+                    Box(Modifier.fillMaxWidth(0.4f).fillMaxHeight()
+                        .background(Color(0xFF1D9BF0), RoundedCornerShape(50)))
+                }
+                Slider(
+                    value = xDisplayOptions.nativeTimelineThickness.toFloat(),
+                    onValueChange = { t ->
+                        onXDisplayChange(xDisplayOptions.copy(nativeTimelineThickness = t.roundToInt().coerceIn(2, 12)))
+                    },
+                    valueRange = 2f..12f,
+                    steps = 9,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("內建播放器進度條的線條粗細（預設 4 dp）；拖曳時的圓點會跟著變大。",
                     color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Text("用哪個播放器", fontWeight = FontWeight.Medium)
                 Box {

@@ -36,7 +36,9 @@ data class XDisplayOptions(
     /** Trial: play viewer clips with the phone's own player instead of X's page player. */
     val useNativePlayer: Boolean = true,
     /** Built-in player: how far (dp) the timeline sits above the bottom edge. */
-    val nativeTimelineLift: Int = 0
+    val nativeTimelineLift: Int = 0,
+    /** Built-in player: thickness (dp) of the timeline line. */
+    val nativeTimelineThickness: Int = 4
 )
 
 /**
@@ -63,6 +65,7 @@ object DownloadSettings {
     private const val X_HIDE_REPLY = "x_hide_reply"
     private const val X_USE_NATIVE_PLAYER = "x_use_native_player"
     private const val X_NATIVE_TIMELINE_LIFT = "x_native_timeline_lift"
+    private const val X_NATIVE_TIMELINE_THICKNESS = "x_native_timeline_thickness"
     private const val X_HIDE_REPOST = "x_hide_repost"
     private const val X_HIDE_VIEWS = "x_hide_views"
     private const val X_HIDE_SHARE = "x_hide_share"
@@ -210,7 +213,8 @@ object DownloadSettings {
             // Built-in player is the direction for this app: on unless turned off.
             // Built-in player only (no X web player): always on.
             useNativePlayer = true,
-            nativeTimelineLift = prefs.getInt(X_NATIVE_TIMELINE_LIFT, 0).coerceIn(0, 240)
+            nativeTimelineLift = prefs.getInt(X_NATIVE_TIMELINE_LIFT, 0).coerceIn(0, 240),
+            nativeTimelineThickness = prefs.getInt(X_NATIVE_TIMELINE_THICKNESS, 4).coerceIn(2, 12)
         )
     }
 
@@ -243,6 +247,7 @@ object DownloadSettings {
             .putInt(X_CUSTOM_PROGRESS_AUTO_HIDE_SECONDS, options.customXProgressAutoHideSeconds.coerceIn(0, 30))
             .putBoolean(X_USE_NATIVE_PLAYER, options.useNativePlayer)
             .putInt(X_NATIVE_TIMELINE_LIFT, options.nativeTimelineLift.coerceIn(0, 240))
+            .putInt(X_NATIVE_TIMELINE_THICKNESS, options.nativeTimelineThickness.coerceIn(2, 12))
             .apply()
     }
 

@@ -100,6 +100,7 @@ fun FavoritesScreen(
             userAgent = userAgent,
             modifier = Modifier.fillMaxSize(),
             timelineLift = DownloadSettings.xDisplayOptions(context).nativeTimelineLift,
+            timelineThickness = DownloadSettings.xDisplayOptions(context).nativeTimelineThickness,
             avatarUrl = current.avatar.ifBlank { null },
             onAvatar = {
                 if (current.handle.isNotBlank()) {
