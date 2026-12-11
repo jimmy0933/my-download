@@ -211,7 +211,8 @@ internal object NativePlayerMath {
  *
  * My Player gestures: tap wakes the timeline, centre tap play/pause, double tap on the
  * left/right 30% = -/+10s, horizontal drag = scrub, vertical swipe = previous/next clip,
- * two fingers = zoom/pan, double tap while zoomed = reset. Controls hide after 3s.
+ * two fingers = zoom/pan, double tap in the middle while zoomed = reset (side double
+ * taps still seek ±10s and keep the zoom). Controls hide after 3s.
  */
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -541,11 +542,13 @@ fun NativeXPlayer(
                     val now = down.uptimeMillis
                     val doubleTap = lastTapTime >= 0 && now - lastTapTime in 0L..330L &&
                         (down.position - lastTapPoint).getDistance() <= with(density) { 48.dp.toPx() }
-                    if (doubleTap && zoom > 1.01f) {
+                    // Double tap on the left / right side seeks ±10s and KEEPS the zoom;
+                    // a double tap elsewhere while zoomed resets the zoom.
+                    if (doubleTap && zoom > 1.01f && !(side != 0 && side == lastTapSide)) {
                         pendingTap?.cancel(); pendingTap = null
                         lastTapTime = -1; lastTapSide = 0
                         zoom = 1f; translation = Offset.Zero; showControls()
-                    } else if (doubleTap && side != 0 && side == lastTapSide && zoom <= 1.01f) {
+                    } else if (doubleTap && side != 0 && side == lastTapSide) {
                         pendingTap?.cancel(); pendingTap = null
                         lastTapTime = -1; lastTapSide = 0
                         val target = NativePlayerMath.doubleTapSeekPosition(
