@@ -90,6 +90,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.LinkedHashMap
@@ -2637,6 +2638,7 @@ fun MultiTabBrowser(
     var browserVideoFullscreen by remember { mutableStateOf(false) }
     // A video in the X home feed does not mean the immersive viewer is open.
     var xImmersiveViewerOpen by remember { mutableStateOf(false) }
+    val imageScope = rememberCoroutineScope()
     val currentDownload by rememberUpdatedState(onDownload)
     val currentDetectedVideos by rememberUpdatedState(onDetectedVideos)
     val currentDownloads by rememberUpdatedState(onDownloads)
@@ -3291,6 +3293,26 @@ fun MultiTabBrowser(
 
     // Every WebView gets its own navigation state, cookies are shared normally
     // by Android WebView, and all navigation stays within the app.
+    fun saveImages(urls: List<String>) {
+        val ua = webViews[activeId]?.settings?.userAgentString.orEmpty()
+        Toast.makeText(context, "圖片下載中…", Toast.LENGTH_SHORT).show()
+        imageScope.launch {
+            val n = XImageSaver.save(context, urls, ua)
+            Toast.makeText(context,
+                if (n > 0) "已存到相簿（Pictures/myX）" else "圖片下載失敗，請再試一次",
+                Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun confirmSaveImage(url: String) {
+        android.app.AlertDialog.Builder(context)
+            .setTitle("下載圖片")
+            .setMessage("以原始尺寸存到相簿（Pictures/myX）？")
+            .setPositiveButton("下載") { _, _ -> saveImages(listOf(url)) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     fun createWebView(tab: TabViewState, initialLoad: Boolean = true): WebView {
         val web = WebView(context)
         web.settings.javaScriptEnabled = true
@@ -3602,10 +3624,23 @@ fun MultiTabBrowser(
             }
         }
         web.setOnLongClickListener {
-            val target = web.hitTestResult?.extra.orEmpty()
+            val hit = web.hitTestResult
+            val target = hit?.extra.orEmpty()
             if (Av01BrowserLinks.isVideoLink(target)) {
                 currentDownload(target)
                 true
+            } else if (hit?.type == WebView.HitTestResult.IMAGE_TYPE && XImageSaver.isPostImage(target)) {
+                confirmSaveImage(target)
+                true
+            } else if (hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                // A picture inside a link (X posts): ask the WebView for the image's own src.
+                val handler = android.os.Handler(android.os.Looper.getMainLooper()) { msg ->
+                    val src = msg.data?.getString("src").orEmpty()
+                    if (XImageSaver.isPostImage(src)) confirmSaveImage(src)
+                    true
+                }
+                web.requestFocusNodeHref(handler.obtainMessage())
+                XImageSaver.isPostImage(target)
             } else false
         }
         web.setDownloadListener(DownloadListener { url, _, _, mimeType, _ ->
@@ -4591,7 +4626,10 @@ fun MultiTabBrowser(
             val xVideoVisible = BrowserVideoDiscovery.isXPage(direct) &&
                 videoElements.videos.isNotEmpty()
             val showFullscreenControl = visible && (xVideoVisible || browserVideoFullscreen)
-            val showDownloadControl = visible && (directDownload || showXDownload)
+            // X's photo viewer (/status/…/photo/N): the pill saves the picture on screen.
+            val photoPage = BrowserVideoDiscovery.isXPage(direct) &&
+                Regex("/status/\\d+/photo/\\d+", RegexOption.IGNORE_CASE).containsMatchIn(direct)
+            val showDownloadControl = visible && (directDownload || showXDownload || photoPage)
             val pillEntry = nativeEntry?.takeIf {
                 visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
                     nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
@@ -4625,7 +4663,13 @@ fun MultiTabBrowser(
                         DownloadSettings.setFloatingFullscreenPosition(context, landscape, saved)
                     },
                     onDownload = {
-                        if (directDownload) currentDownload(direct)
+                        if (photoPage) {
+                            currentWebView()?.evaluateJavascript(XImageSaver.VISIBLE_IMAGE_SCRIPT) { raw ->
+                                val src = raw?.trim('"')?.replace("\\/", "/").orEmpty()
+                                if (XImageSaver.isPostImage(src)) saveImages(listOf(src))
+                                else Toast.makeText(context, "畫面上找不到圖片", Toast.LENGTH_SHORT).show()
+                            }
+                        } else if (directDownload) currentDownload(direct)
                         else if (BrowserVideoDiscovery.isXPage(direct)) {
                             downloadCurrentXVideo()
                         } else offerDetectedVideo(videoElements.videos.firstOrNull())
