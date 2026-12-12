@@ -452,7 +452,8 @@ fun NativeXPlayer(
                 alpha = videoAlpha.value
             }
         )
-        // One finger vertical: next/previous clip. Horizontal: scrub. Two fingers: zoom.
+        // One finger vertical: next/previous clip (also when zoomed). Horizontal: scrub.
+        // Two fingers: zoom and move the zoomed picture.
         Box(Modifier.fillMaxSize().pointerInput(stream) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -493,14 +494,12 @@ fun NativeXPlayer(
                                 player.seekTo(target)
                                 currentMs = target
                                 pointer.consume()
-                            } else if (!transformed && zoom <= 1.01f &&
+                            } else if (!transformed &&
                                 abs(dy) > threshold && abs(dy) > abs(dx) * 1.2f) {
+                                // One finger always changes clips, zoomed or not; moving a
+                                // zoomed picture is done with two fingers.
                                 val follow = dy * .55f
                                 scope.launch { dragY.snapTo(follow) }
-                                pointer.consume()
-                            } else if (zoom > 1.01f) {
-                                translation = boundedPan(translation + Offset(0f, delta.y),
-                                    zoom, size.width.toFloat(), size.height.toFloat())
                                 pointer.consume()
                             }
                         }
@@ -511,7 +510,7 @@ fun NativeXPlayer(
                 val verticalLimit = with(density) { 85.dp.toPx() }
                 val isTap = !transformed && !wasSeek && abs(dx) < tapLimit && abs(dy) < tapLimit
                 var switched = false
-                if (!transformed && !wasSeek && zoom <= 1.01f &&
+                if (!transformed && !wasSeek &&
                     abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
                     val direction = if (dy < 0) 1 else -1
