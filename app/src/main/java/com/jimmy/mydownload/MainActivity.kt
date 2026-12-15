@@ -618,7 +618,20 @@ fun RootScreen(shared: String) {
                                 }) { Text("重新偵測") }
                             }
 
+                            // Mark choices already in the download list (same stream = this quality;
+                            // same X media ID = another quality of this video).
+                            val mediaKey = Regex("(?:amplify_video|ext_tw_video|tweet_video)/([A-Za-z0-9_-]+)")
+                            fun base(u: String) = u.substringBefore('?').substringBefore('#')
+                            fun media(u: String) = mediaKey.find(u)?.groupValues?.get(1)
+                            fun downloadedNote(stream: StreamChoice): String? {
+                                val same = downloads.firstOrNull { base(it.url) == base(stream.url) }
+                                if (same != null) return if (same.status == "完成") "✓ 已下載過" else "下載清單中（" + same.status + "）"
+                                val id = media(stream.url) ?: return null
+                                val other = downloads.firstOrNull { media(it.url) == id && it.status == "完成" }
+                                return if (other != null) "✓ 已下載過其他畫質（" + other.label + "）" else null
+                            }
                             choices.forEach { stream ->
+                                val note = downloadedNote(stream)
                                 Card(
                                     onClick = {
                                         runCatching {
@@ -648,6 +661,14 @@ fun RootScreen(shared: String) {
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                                             )
+                                            if (note != null) {
+                                                Text(
+                                                    note, color = Color(0xFF00BA7C),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                             if (stream.detail.isNotBlank()) {
                                                 Text(
                                                     stream.detail, color = Soft,
