@@ -1731,8 +1731,15 @@ private val X_VIEW_IN_TAB_SCRIPT = """
 
   const MAX_TAP_MS=350, MAX_MOVE=14;
   let start=null, swallowClickUntil=0;
+  // An author's profile timeline counts as a list too (its clips open in the built-in
+  // player), except inside a viewer tab, where profile -> clip stays in that tab.
+  const profilePage=()=>!window.__mydownloadInViewer&&
+    /^\/[A-Za-z0-9_]{1,15}(?:\/(?:media|with_replies|highlights))?\/?$/.test(location.pathname)&&
+    !/^\/(?:home|explore|search|notifications|messages|i|settings|compose|login|logout|tos|privacy)(?:\/|$)/i
+      .test(location.pathname);
   const listPage=()=>/^\/(?:home|i\/bookmarks(?:\/\d+)?|i\/history(?:\/likes)?|[^\/]+\/likes)\/?$/.test(
     location.pathname);
+  const clipListPage=()=>listPage()||profilePage();
   const interactive=el=>!!el.closest(
     'button,a,input,textarea,select,[role="button"],[role="link"],'+
     '[role="slider"],[role="menuitem"],[role="menu"],[role="switch"],'+
@@ -1751,7 +1758,7 @@ private val X_VIEW_IN_TAB_SCRIPT = """
   const dbg=m=>{const n=performance.now();if(n-lastDbg<400)return;lastDbg=n;
     try{console.log('[MDVIT] '+m);}catch(_){}};
   const statusId=e=>{
-    if(!listPage()||!(e.target instanceof Element))return null;
+    if(!clipListPage()||!(e.target instanceof Element))return null;
     const article=e.target.closest('article');
     if(!article)return null;
     const mb=mediaButton(e.target);
@@ -1862,6 +1869,10 @@ private val X_VIEW_IN_TAB_SCRIPT = """
   },{capture:true});
 })()
 """.trimIndent()
+
+/** Tells X_VIEW_IN_TAB_SCRIPT whether this page is a viewer tab (profile clips stay in it). */
+private fun xViewInTabFlag(inViewer: Boolean): String =
+    "window.__mydownloadInViewer=" + inViewer + ";"
 
 /** The X viewer's scroll container: the scrollable ancestor of the most visible video. */
 private const val X_VIEWER_SCROLLER_JS =
@@ -3493,6 +3504,7 @@ fun MultiTabBrowser(
                     view?.evaluateJavascript(xDisplayScript(currentXOptions), null)
                     view?.evaluateJavascript(X_MEDIA_PINCH_ZOOM_SCRIPT, null)
                     view?.evaluateJavascript(X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT, null)
+                    view?.evaluateJavascript(xViewInTabFlag(tab.parentTabId != null), null)
                     view?.evaluateJavascript(X_VIEW_IN_TAB_SCRIPT, null)
                     if (browserVideoFullscreen) {
                         view?.evaluateJavascript(xVideoFullscreenScript(true), null)
@@ -4241,6 +4253,7 @@ fun MultiTabBrowser(
                         browser.evaluateJavascript(xDisplayScript(currentXOptions), null)
                         browser.evaluateJavascript(X_MEDIA_PINCH_ZOOM_SCRIPT, null)
                         browser.evaluateJavascript(X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT, null)
+                        browser.evaluateJavascript(xViewInTabFlag(selected.parentTabId != null), null)
                         browser.evaluateJavascript(X_VIEW_IN_TAB_SCRIPT, null)
                     }
                     // A React video card on /home must not show download.
