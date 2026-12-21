@@ -20,7 +20,37 @@ object AppLog {
     private var appContext: Context? = null
 
     fun init(context: Context) {
+        val first = appContext == null
         appContext = context.applicationContext
+        if (first) {
+            logCrashes(context.applicationContext)
+            logLastExit(context.applicationContext)
+        }
+    }
+
+    /** Keep the reason of a crash in the log (written at once), then crash as usual. */
+    private fun logCrashes(context: Context) {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                write(context, SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date()) +
+                    " [當機] " + thread.name + "\n" + error.stackTraceToString().take(6_000) + "\n")
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    /** Why Android ended the previous run (low memory, not responding, crash...). */
+    private fun logLastExit(context: Context) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        writer.execute {
+            runCatching {
+                val manager = context.getSystemService(android.app.ActivityManager::class.java)
+                val last = manager.getHistoricalProcessExitReasons(null, 0, 1).firstOrNull()
+                if (last != null) log("啟動", "上次結束 原因=" + last.reason + " " +
+                    (last.description ?: "") + " 時間=" + Date(last.timestamp))
+            }
+        }
     }
 
     // Page scripts log taps/layout from WebView callbacks on the UI thread; file I/O there

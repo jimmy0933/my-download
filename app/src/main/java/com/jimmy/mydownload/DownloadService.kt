@@ -73,6 +73,10 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<Long, Job>()
     private val restartAfterStop = ConcurrentHashMap<Long, String>()
+    // stopSelf(id) is ignored when a newer start is already on its way; plain stopSelf()
+    // killed a download that was added just as the previous one finished.
+    @Volatile private var lastStartId = 0
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -85,6 +89,7 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val id = intent?.getLongExtra(EXTRA_ID, -1L) ?: -1L
         if (intent?.action == ACTION_PAUSE) {
             restartAfterStop.remove(id)
@@ -93,20 +98,32 @@ class DownloadService : Service() {
                 if (record.status == "完成") record.copy(repairStatus = "已暫停修復")
                 else record.copy(status = "已暫停")
             }
-            if (jobs.isEmpty()) stopSelf()
+            if (jobs.isEmpty()) stopSelf(lastStartId)
             return START_NOT_STICKY
         }
         val repairRequest = intent?.action == ACTION_REPAIR
         if (intent?.action != ACTION_START && !repairRequest) {
-            if (jobs.isEmpty()) stopSelf()
+            if (jobs.isEmpty()) stopSelf(lastStartId)
             return START_NOT_STICKY
         }
         // Always satisfy startForegroundService() before any early return.
-        startForeground(NOTIFICATION_ID, notification(
-            if (repairRequest) "準備修復 MP4" else "準備下載", 0
-        ))
+        try {
+            startForeground(NOTIFICATION_ID, notification(
+                if (repairRequest) "準備修復 MP4" else "準備下載", 0
+            ))
+        } catch (e: IllegalStateException) {
+            // Android may refuse (daily background limit used up): say so, do not crash.
+            AppLog.error("下載", "系統不允許背景下載", e)
+            DownloadStore.patch(this, id) {
+                if (repairRequest) it
+                else it.copy(status = "已暫停", error = "系統暫時不允許背景下載，請稍後按「繼續」")
+            }
+            if (jobs.isEmpty()) stopSelf(lastStartId)
+            return START_NOT_STICKY
+        }
+        keepAwake()
         if (id < 0) {
-            if (jobs.isEmpty()) stopSelf()
+            if (jobs.isEmpty()) stopSelf(lastStartId)
             return START_NOT_STICKY
         }
         jobs[id]?.let { existing ->
@@ -155,14 +172,24 @@ class DownloadService : Service() {
             } finally {
                 jobs.remove(id)
                 when (restartAfterStop.remove(id)) {
-                    ACTION_REPAIR -> repair(this@DownloadService, id)
-                    ACTION_START -> start(this@DownloadService, id)
-                    else -> if (jobs.isEmpty()) stopSelf()
+                    ACTION_REPAIR -> runCatching { repair(this@DownloadService, id) }
+                    ACTION_START -> runCatching { start(this@DownloadService, id) }
+                    else -> if (jobs.isEmpty()) stopSelf(lastStartId)
                 }
             }
         }
         if (jobs.putIfAbsent(id, job) == null) job.start()
         return START_NOT_STICKY
+    }
+
+    /** Keeps the CPU on while downloading with the screen off (released with the service). */
+    private fun keepAwake() {
+        if (wakeLock?.isHeld == true) return
+        runCatching {
+            wakeLock = getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "myX:download")
+                .apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+        }
     }
 
     /** Android 15 caps dataSync foreground services at ~6h; stop cleanly instead of crashing. */
@@ -267,6 +294,8 @@ class DownloadService : Service() {
         // file. Keep requesting the next range until Content-Range says all
         // bytes have arrived. Other servers may return a complete HTTP 200.
         var lastTotal: Long? = null
+        var drops = 0
+        var droppedAt = -1L
         for (requestNumber in 0 until 1024) {
             coroutineContext.ensureActive()
             val request = BrowserMediaRequest.builder(item.url, item.referer, item.userAgent)
@@ -278,7 +307,7 @@ class DownloadService : Service() {
 
             var restart = false
             var finished = false
-            StreamResolver.client.newCall(request).execute().use { response ->
+            try { StreamResolver.client.newCall(request).execute().use { response ->
                 if (response.code == 416) {
                     val total = Mp4Ranges.totalFor416(response.header("Content-Range"))
                     if (total != null && total == current && partial.isFile) {
@@ -366,6 +395,18 @@ class DownloadService : Service() {
                         finished = true
                     }
                 }
+            } } catch (e: IOException) {
+                coroutineContext.ensureActive()
+                // Connection drops (timeout, reset, no route...) are subclasses; our own
+                // checks and a full disk are plain IOExceptions and must stop the download.
+                if (e.javaClass == IOException::class.java) throw e
+                current = if (partial.isFile) partial.length() else 0L
+                if (current > droppedAt) drops = 0
+                droppedAt = current
+                if (++drops > 5) throw e
+                AppLog.log("下載", "連線中斷，續傳第 " + drops + " 次 " + e.javaClass.simpleName)
+                kotlinx.coroutines.delay(drops * 2_000L)
+                continue
             }
 
             if (restart) {
@@ -1265,6 +1306,7 @@ class DownloadService : Service() {
     override fun onDestroy() {
         jobs.values.forEach { it.cancel() }
         scope.cancel()
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         super.onDestroy()
     }
 }

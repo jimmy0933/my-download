@@ -33,10 +33,30 @@ object FavoriteStore {
 
     private fun file(context: Context) = File(context.applicationContext.filesDir, "favorites.json")
 
+    /** The previous version of the file, used when the current one is missing or damaged. */
+    private fun backup(context: Context) = File(file(context).path + ".bak")
+
+    /**
+     * A damaged file used to count as "no favourites", and the next save then overwrote
+     * everything. Now: the previous version is read, and the damaged file is kept aside.
+     */
     @Synchronized
-    fun all(context: Context): List<Favorite> = cache ?: runCatching {
-        val f = file(context)
-        if (!f.isFile) return@runCatching emptyList<Favorite>()
+    fun all(context: Context): List<Favorite> = cache ?: run {
+        val main = file(context)
+        val list = parse(main) ?: run {
+            if (main.isFile) {
+                damaged = true
+                AppLog.log("收藏", "收藏檔損壞，改用上一份備份")
+                runCatching { main.copyTo(File(main.path + ".bad"), overwrite = true) }
+            }
+            parse(backup(context))
+        }
+        (list ?: emptyList()).also { cache = it }
+    }
+
+    /** null: no such file, or not readable. */
+    private fun parse(f: File): List<Favorite>? = runCatching {
+        if (!f.isFile) return null
         val array = JSONArray(f.readText())
         (0 until array.length()).mapNotNull { i ->
             val j = array.optJSONObject(i) ?: return@mapNotNull null
@@ -53,7 +73,7 @@ object FavoriteStore {
                 thumb = j.optString("thumb")
             )
         }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
-    }.getOrDefault(emptyList()).also { cache = it }
+    }.getOrNull()
 
     private var ids: Set<String>? = null
 
@@ -110,6 +130,8 @@ object FavoriteStore {
         writer.execute { write(app, list) }
     }
 
+    @Volatile private var damaged = false
+
     private fun write(context: Context, list: List<Favorite>) {
         val array = JSONArray()
         list.forEach { f ->
@@ -125,7 +147,10 @@ object FavoriteStore {
             val target = file(context)
             val tmp = File(target.parentFile, target.name + ".tmp")
             tmp.writeText(array.toString())
-            tmp.renameTo(target)
+            // Only a readable file becomes the backup.
+            if (target.isFile && !damaged) target.renameTo(backup(context))
+            damaged = false
+            if (!tmp.renameTo(target)) throw java.io.IOException("無法更新收藏檔")
         }.onFailure { AppLog.log("收藏", "寫入失敗 " + (it.message ?: "")) }
     }
 }
