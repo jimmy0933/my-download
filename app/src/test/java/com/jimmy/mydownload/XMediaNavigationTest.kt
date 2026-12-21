@@ -35,4 +35,13 @@ class XMediaNavigationTest {
         assertTrue(XMediaNavigation.samePostViewer("$base/mediaviewer", "$base/photo/1"))
         assertFalse(XMediaNavigation.isMediaViewer("$base/mediaviewerx"))
     }
+
+    @Test
+    fun profilePagesAreRecognised() {
+        org.junit.Assert.assertTrue(XMediaNavigation.isProfile("https://x.com/some_one"))
+        org.junit.Assert.assertTrue(XMediaNavigation.isProfile("https://x.com/some_one/media?x=1"))
+        org.junit.Assert.assertFalse(XMediaNavigation.isProfile("https://x.com/home"))
+        org.junit.Assert.assertFalse(XMediaNavigation.isProfile("https://x.com/i/history"))
+        org.junit.Assert.assertFalse(XMediaNavigation.isProfile("https://x.com/a/status/1/photo/1"))
+    }
 }

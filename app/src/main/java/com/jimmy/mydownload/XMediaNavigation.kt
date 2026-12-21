@@ -12,6 +12,19 @@ internal object XMediaNavigation {
     private val verticalVideoPath = Regex("""^/i/status/[0-9]+/?$""")
     private val xHosts = setOf("x.com", "www.x.com", "twitter.com", "www.twitter.com")
 
+    private val profilePath =
+        Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$")
+    private val notProfile = Regex(
+        "^/(home|explore|search|notifications|messages|i|settings|compose|login|logout|tos|privacy)(/.*)?$",
+        RegexOption.IGNORE_CASE)
+
+    /** An author's page (posts, replies, media...), not one of X's own pages. */
+    fun isProfile(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        val path = uri.path.orEmpty()
+        uri.host?.lowercase() in xHosts && profilePath.matches(path) && !notProfile.matches(path)
+    }.getOrDefault(false)
+
     private fun postKey(url: String): String? = runCatching {
         val uri = URI(url)
         if (uri.scheme?.lowercase() != "https" || uri.host?.lowercase() !in xHosts)

@@ -461,3 +461,11 @@
 - 下載：MP4 斷線自動續傳（連續無進展 5 次才失敗；空間不足等自家 `IOException` 不重試）；`stopSelf(lastStartId)` 避免剛加入的下載被上一個結束時一起停掉；下載中持有 WakeLock；系統拒絕前景服務時顯示原因而不當機；App 被殺後殘留的「下載中」在下次啟動改為「已暫停」。
 - 診斷記錄新增「當機」（完整堆疊）與「啟動 上次結束 原因」（Android 11+，ApplicationExitInfo 的 reason 代碼：3=記憶體不足、4=程式錯誤、6=ANR）。
 - `configChanges` 加 keyboard／navigation／density，避免接藍牙鍵盤或改顯示大小時重建畫面。
+
+## 作者頁：圖片被當成影片、返回沒回到原位（v413+）
+- 原因：檢視分頁裡只有作者頁本身會讓出畫面，從作者頁點開的圖片（`/photo/N` 或同樣是 `/mediaviewer`）和貼文頁都被內建播放器蓋住；返回又一律用返回堆疊 `loadUrl`（重載＝回頂端），圖片／貼文頁甚至直接跳回最早那支影片。
+- `TabViewState.webMode`：檢視分頁正在「當網頁瀏覽」（作者頁與從它點開的頁面）時為 true，播放器不覆蓋、不解析來源。進 `/mediaviewer`、`/video/N` 時由 `decideViewer` 看畫面中央是大影片還是大圖片：影片→播放器，圖片→留在網頁；約 5 秒都判斷不出來就顯示網頁。
+- 作者頁時間軸的影片在檢視分頁裡也改成**另開檢視分頁**（移除 `__mydownloadInViewer` 例外），作者頁完全不動，返回即原位。
+- `returnStack` 只記「影片→作者頁」與當時的歷史索引 `ReturnPoint.historyIndex`；比它新的頁面用 WebView 自己的歷史返回（沿用還原捲動位置），退到作者頁再按才 `loadUrl` 回影片。
+- 同一則貼文有影片又有圖片時，點圖片格不再開影片（`pictureAt`；影片封面也可能是 `/media/` 圖，所以要看同一格有沒有播放器／播放鈕）。
+- 用 `/mediaviewer` 顯示的圖片，膠囊下載鈕存圖片。
