@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
+        DownloadStore.pauseInterrupted(this)
         val shared = if (intent?.action == Intent.ACTION_SEND) {
             intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         } else ""
@@ -691,12 +692,18 @@ fun RootScreen(shared: String) {
 }
 
 
+/** Preview frames already read, so scrolling the list does not decode the videos again. */
+private val downloadThumbs = android.util.LruCache<String, android.graphics.Bitmap>(60)
+
 /** Small preview frame of a finished download, read from the saved video. */
 @Composable
 private fun DownloadThumb(item: DownloadRecord) {
     val context = LocalContext.current
-    val frame by produceState<android.graphics.Bitmap?>(null, item.id, item.uri, item.status) {
+    val frame by produceState<android.graphics.Bitmap?>(
+        downloadThumbs.get(item.uri), item.id, item.uri, item.status
+    ) {
         value = if (item.status != "完成" || item.uri.isBlank()) null else
+            downloadThumbs.get(item.uri) ?:
             withContext(Dispatchers.IO) {
                 runCatching {
                     val retriever = android.media.MediaMetadataRetriever()
@@ -710,7 +717,7 @@ private fun DownloadThumb(item: DownloadRecord) {
                     } finally {
                         runCatching { retriever.release() }
                     }
-                }.getOrNull()
+                }.getOrNull()?.also { downloadThumbs.put(item.uri, it) }
             }
     }
     Box(

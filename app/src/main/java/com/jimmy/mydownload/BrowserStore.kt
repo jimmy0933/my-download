@@ -128,10 +128,14 @@ object BrowserStore {
         prefs(context).edit().putString(BOOKMARKS, output.toString()).apply()
     }
 
-    @Synchronized
-    fun history(context: Context): List<BrowserHistoryEntry> {
+    // History (250 entries) is parsed and rewritten on every page / clip change: done on a
+    // background thread with its own lock, so it never holds up the UI.
+    private val historyLock = Any()
+    private val historyWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    fun history(context: Context): List<BrowserHistoryEntry> = synchronized(historyLock) {
         val array = readArray(context, HISTORY)
-        return buildList {
+        buildList {
             for (i in 0 until array.length()) {
                 val data = array.optJSONObject(i) ?: continue
                 val url = data.optString("url")
@@ -142,9 +146,13 @@ object BrowserStore {
         }
     }
 
-    @Synchronized
     fun recordVisit(context: Context, url: String, title: String) {
         if (!BrowserAddress.isWebUrl(url)) return
+        val app = context.applicationContext
+        historyWriter.execute { runCatching { writeVisit(app, url, title) } }
+    }
+
+    private fun writeVisit(context: Context, url: String, title: String): Unit = synchronized(historyLock) {
         val now = System.currentTimeMillis()
         val old = history(context)
         // Most recent visits first; don't create endless duplicate entries on SPA reloads.
@@ -159,8 +167,7 @@ object BrowserStore {
         prefs(context).edit().putString(HISTORY, array.toString()).apply()
     }
 
-    @Synchronized
-    fun removeHistory(context: Context, url: String) {
+    fun removeHistory(context: Context, url: String): Unit = synchronized(historyLock) {
         val array = JSONArray()
         history(context).filterNot { it.url == url }.forEach { entry ->
             array.put(JSONObject().put("url", entry.url).put("title", entry.title)
@@ -169,8 +176,7 @@ object BrowserStore {
         prefs(context).edit().putString(HISTORY, array.toString()).apply()
     }
 
-    @Synchronized
-    fun clearHistory(context: Context) {
+    fun clearHistory(context: Context): Unit = synchronized(historyLock) {
         prefs(context).edit().remove(HISTORY).apply()
     }
 }

@@ -2694,6 +2694,9 @@ fun MultiTabBrowser(
     val host = remember(context) { FrameLayout(context) }
     // Access-order LRU. A maximum of four live WebViews prevents memory exhaustion.
     val webViews = remember(context) { LinkedHashMap<String, WebView>(16, 0.75f, true) }
+    // Bumped when the active page's renderer died, so the page is created again.
+    var webRevision by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var addressInput by remember { mutableStateOf("") }
     var selectedSheet by remember { mutableStateOf<BrowserLibrary?>(null) }
     var sheetSearch by remember { mutableStateOf("") }
@@ -2877,6 +2880,11 @@ fun MultiTabBrowser(
             old.onPause()
             old.destroy()
         }
+        nativeStreams.remove(id)
+        nativeLiked.remove(id)
+        nativeBookmarked.remove(id)
+        nativeAvatar.remove(id)
+        nativeHidden.remove(id)
         tabs.removeAt(index)
         if (tabs.isEmpty()) {
             addTab()
@@ -3030,6 +3038,9 @@ fun MultiTabBrowser(
                 lastListStep[0] = 0L
                 return@evaluateJavascript
             }
+            // The list was woken up to load more: back to sleep (it kept running behind
+            // the player), unless it is the page on screen by now.
+            if (tries > 0 && activeId != parent.id) parentWeb.onPause()
             val id = json.optString("id")
             val handle = json.optString("h")
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
@@ -3404,6 +3415,30 @@ fun MultiTabBrowser(
         }
 
         web.webViewClient = object : WebViewClient() {
+            /**
+             * Android kills the page renderer when memory runs low (long X sessions). Without
+             * this the whole app is killed with it. All tabs share one renderer: each dead
+             * WebView is dropped, the one on screen is created again at the same page, the
+             * others when they are next shown. A clip in the built-in player keeps playing.
+             */
+            override fun onRenderProcessGone(
+                view: WebView?, detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                AppLog.log("網頁", "網頁程序被系統結束（當機=" + detail?.didCrash() + "），重新載入 " +
+                    tab.url.takeLast(48))
+                if (webViews[tab.id] === web) webViews.remove(tab.id)
+                (web.parent as? ViewGroup)?.removeView(web)
+                web.destroy()
+                tab.autoEnterStarted = false
+                if (tab.id == activeId) {
+                    browserVideoFullscreen = false
+                    fullscreenView = null
+                    fullscreenCallback = null
+                    webRevision++
+                }
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?, request: WebResourceRequest?
             ): Boolean {
@@ -3461,7 +3496,8 @@ fun MultiTabBrowser(
                     view?.stopLoading()
                     AppLog.log("點擊", "擋下外部頁面載入 " + url.take(60))
                     showBlockedLinkToast()
-                    if (popupParents.containsKey(tab.id)) closePopupTab(tab.id)
+                    // Not inside its own callback: this destroys the WebView.
+                    if (popupParents.containsKey(tab.id)) web.post { closePopupTab(tab.id) }
                     return
                 }
                 val mediaSwipe = url != null &&
@@ -4054,7 +4090,7 @@ fun MultiTabBrowser(
         }
     }
 
-    LaunchedEffect(selected.id, visible) {
+    LaunchedEffect(selected.id, visible, webRevision) {
         if (visible) {
             val active = webViews[selected.id] ?: createWebView(selected).also {
                 webViews[selected.id] = it
@@ -4148,11 +4184,26 @@ fun MultiTabBrowser(
         var infoUrl = ""
         var infoBurst = 0
         while (visible) {
+            // App in the background: no page scans (battery, and memory pressure there).
+            if (!lifecycleOwner.lifecycle.currentState
+                    .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                delay(950L)
+                continue
+            }
             val heavyTick = tick++ % 5 == 0
             val browser = currentWebView()
             if (browser != null && selected.url != BrowserAddress.BLANK_TAB &&
                 viewportWidth > 0) {
                 val checkedId = selected.id
+                // The built-in player already covers this page and the pill's buttons are
+                // known: scan the hidden page every ~5s instead of every second, leaving
+                // the CPU to the video.
+                val covered = !heavyTick && currentXOptions.useNativePlayer &&
+                    selected.parentTabId != null &&
+                    selected.url.contains("/mediaviewer", ignoreCase = true) &&
+                    nativeHidden[selected.id] != selected.url &&
+                    nativeStreams[selected.id]?.pageUrl == selected.url &&
+                    xImmersiveViewerOpen && videoElements.videos.isNotEmpty()
                 if (Av01BrowserLinks.isSiteLink(selected.url) &&
                     !Av01BrowserLinks.isVideoLink(selected.url)) {
                     browser.evaluateJavascript(AV01_TILE_SCAN) { result ->
@@ -4165,7 +4216,7 @@ fun MultiTabBrowser(
                 // Dynamic X pages reuse the document while navigating posts.
                 // Reinstate CSS if React recreates its head or mobile navigation.
                 if (BrowserVideoDiscovery.isXPage(selected.url)) {
-                    if (!heavyTick) {
+                    if (!heavyTick && !covered) {
                         // Cheap safety net (after rotation/fade): re-run only the
                         // already-installed Like/Bookmark visibility scan.
                         browser.evaluateJavascript(
@@ -4190,7 +4241,7 @@ fun MultiTabBrowser(
                     // (and on the first ticks of a page), not every second.
                     if (selected.url != infoUrl) { infoUrl = selected.url; infoBurst = 3 }
                     if (selected.url.contains("/mediaviewer", ignoreCase = true) &&
-                        (heavyTick || infoBurst-- > 0)) {
+                        !covered && (heavyTick || infoBurst-- > 0)) {
                         browser.evaluateJavascript(X_MEDIAVIEWER_INFO_SCRIPT, null)
                     }
                     if (selected.url.contains("/mediaviewer", ignoreCase = true) &&
@@ -4259,7 +4310,7 @@ fun MultiTabBrowser(
                     // A React video card on /home must not show download.
                     // Only a visible, open immersive viewer should do so.
                     val checkedUrl = selected.url
-                    browser.evaluateJavascript(X_DEDICATED_X_VIDEO_VIEWER_SCRIPT) { result ->
+                    if (!covered) browser.evaluateJavascript(X_DEDICATED_X_VIDEO_VIEWER_SCRIPT) { result ->
                         if (activeId == checkedId && selected.url == checkedUrl &&
                             webViews[checkedId] === browser) {
                             xImmersiveViewerOpen = result == "true"
@@ -4271,7 +4322,7 @@ fun MultiTabBrowser(
                         browser.evaluateJavascript(xImmersiveFitScript(browserVideoFullscreen), null)
                     }
                 }
-                browser.evaluateJavascript(BrowserVideoDiscovery.SCAN_SCRIPT) { result ->
+                if (!covered) browser.evaluateJavascript(BrowserVideoDiscovery.SCAN_SCRIPT) { result ->
                     if (activeId == checkedId) {
                         videoElements = BrowserVideoDiscovery.decode(result)
                     }

@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import java.io.File
-import java.net.URL
 
 /**
  * Preview pictures for 我的收藏: X's poster image when known, otherwise one frame taken
@@ -29,8 +28,12 @@ import java.net.URL
  */
 internal object FavoriteThumbs {
     private val memory = android.util.LruCache<String, ImageBitmap>(80)
-    private val gate = java.util.concurrent.Semaphore(3)
-
+    /**
+     * Three at a time. Waiting ones are coroutines (dropped when scrolled away), not blocked
+     * threads: fast scrolling used to fill the app's shared I/O pool with waiting threads.
+     */
+    @kotlin.OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val dispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(3)
 
     /** A poster of another clip (wrong card picked on the page) is ignored. */
     fun posterFor(f: Favorite): String {
@@ -54,11 +57,7 @@ internal object FavoriteThumbs {
                 return bmp.asImageBitmap().also { memory.put(key, it) }
             }
         }
-        gate.acquire()
-        val bitmap = try {
-            fromPoster(posterFor(f)) ?: fromVideo(f, userAgent)
-        } finally { gate.release() }
-        bitmap ?: return null
+        val bitmap = fromPoster(posterFor(f)) ?: fromVideo(f, userAgent) ?: return null
         val scaled = scale(bitmap)
         runCatching { file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) } }
         return scaled.asImageBitmap().also { memory.put(key, it) }
@@ -69,7 +68,7 @@ internal object FavoriteThumbs {
         // X serves smaller renditions with name=small.
         val small = if (url.contains("pbs.twimg.com") && !url.contains("?")) "$url?name=small" else url
         return runCatching {
-            URL(small).openStream().use { BitmapFactory.decodeStream(it) }
+            openWithTimeout(small).use { BitmapFactory.decodeStream(it) }
         }.getOrNull()
     }
 
@@ -102,7 +101,7 @@ internal fun FavoriteThumb(favorite: Favorite, userAgent: String, modifier: Modi
     var image by remember(favorite.mediaId, favorite.thumb) { mutableStateOf(FavoriteThumbs.cached(favorite)) }
     LaunchedEffect(favorite.mediaId, favorite.thumb) {
         if (image != null) return@LaunchedEffect
-        image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        image = kotlinx.coroutines.withContext(FavoriteThumbs.dispatcher) {
             runCatching { FavoriteThumbs.load(context, favorite, userAgent) }.getOrNull()
         }
     }

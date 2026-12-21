@@ -161,6 +161,24 @@ object DownloadStore {
         }
     }
 
+    @Volatile private var interruptedChecked = false
+
+    /**
+     * Once per app start: nothing can be running yet, so entries still marked as running
+     * were cut off when Android ended the app. Show them as paused (Continue resumes them).
+     */
+    fun pauseInterrupted(context: Context) = synchronized(lock) {
+        if (interruptedChecked) return@synchronized
+        interruptedChecked = true
+        val records = read(context)
+        val stopped = setOf("完成", "失敗", "已暫停", "待儲存")
+        if (records.none { it.status !in stopped }) return@synchronized
+        write(context, records.map {
+            if (it.status in stopped) it
+            else it.copy(status = "已暫停", error = "上次下載被系統中斷，請按「繼續」")
+        })
+    }
+
     /**
      * Newly granted folder permissions should also repair transfers that failed
      * because their previously saved destination URI became invalid.

@@ -272,12 +272,30 @@ fun NativeXPlayer(
     var frames by remember { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            private var retries = 0
+            private var lastErrorAt = 0L
             override fun onPlayerError(error: PlaybackException) {
                 AppLog.log("原生播放", "錯誤 " + error.errorCodeName + " " + (error.message ?: ""))
-                errorText = "這支影片無法播放，上下滑換下一支"
+                val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastErrorAt > 60_000L) retries = 0
+                lastErrorAt = now
+                // A short network drop (Wi-Fi <-> mobile): pick up where it stopped.
+                if (network && retries < 4) {
+                    retries++
+                    scope.launch {
+                        delay(800L * retries)
+                        // null: another clip was started meanwhile.
+                        if (player.playerError != null) player.prepare()
+                    }
+                    return
+                }
+                errorText = if (network) "網路不穩，點畫面中間重試" else "這支影片無法播放，上下滑換下一支"
                 failed()
             }
-            override fun onRenderedFirstFrame() { frames++ }
+            // A picture arrived (e.g. slow network, or the fallback worked): no error to show.
+            override fun onRenderedFirstFrame() { frames++; errorText = "" }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0) {
                     AppLog.log("原生播放", "畫面 " + videoSize.width + "x" + videoSize.height +
@@ -330,10 +348,17 @@ fun NativeXPlayer(
     var lastTapPoint by remember(stream) { mutableStateOf(Offset.Zero) }
     var lastTapSide by remember(stream) { mutableIntStateOf(0) }
     var pendingTap by remember(stream) { mutableStateOf<Job?>(null) }
+    val scrubber = remember(player, stream) { NativeScrubber(player) }
+    // The avatar's gesture block is created once: always call the latest callback.
+    val openAvatar by rememberUpdatedState(onAvatar)
 
     fun showControls() { controlsVisible = true; interaction++ }
     fun togglePlayback() {
-        if (player.isPlaying) player.pause() else {
+        if (player.playerError != null) {
+            errorText = ""
+            player.prepare()
+            player.play()
+        } else if (player.playWhenReady) player.pause() else {
             if (player.duration > 0 && player.currentPosition >= player.duration - 250)
                 player.seekTo(0)
             player.play()
@@ -371,7 +396,17 @@ fun NativeXPlayer(
                 HlsMediaSource.Factory(factory).createMediaSource(item)
             else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
         }
+        // Never start (or judge "no picture") while the app is in the background.
+        suspend fun untilOnScreen(): Boolean {
+            var waited = false
+            while (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                waited = true
+                delay(300L)
+            }
+            return waited
+        }
         fun start(video: String, audio: String?) {
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
             val media = audio?.let { MergingMediaSource(source(video), source(it)) } ?: source(video)
             // Back to a clip watched earlier in this session: continue where it was left.
             val resume = NativeResume.get(video)
@@ -388,10 +423,12 @@ fun NativeXPlayer(
         }
         errorText = ""
         val framesAtStart = frames
+        untilOnScreen()
         start(stream.video, stream.audio)
         // Black-screen watchdog: no picture after a few seconds -> the single-quality
         // variant (+ audio); still nothing -> back to X's own page player.
         delay(4_500L)
+        if (untilOnScreen()) delay(2_000L)
         if (frames != framesAtStart) return@LaunchedEffect
         val fallback = stream.fallbackVideo
         if (fallback != null && fallback != stream.video) {
@@ -399,6 +436,7 @@ fun NativeXPlayer(
             val before = frames
             start(fallback, stream.fallbackAudio)
             delay(6_000L)
+            if (untilOnScreen()) delay(2_000L)
             if (frames != before) return@LaunchedEffect
         }
         AppLog.log("原生播放", "仍沒有畫面（狀態=" + player.playbackState + "）")
@@ -413,7 +451,8 @@ fun NativeXPlayer(
     }
     LaunchedEffect(player, stream) {
         while (isActive) {
-            currentMs = player.currentPosition.coerceAtLeast(0L)
+            // While scrubbing, the finger decides the shown time, not the lagging player.
+            if (!scrubber.active) currentMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L } ?: 0L
             playing = player.playWhenReady
             // Smooth timeline while it is on screen; cheap when hidden.
@@ -432,8 +471,6 @@ fun NativeXPlayer(
     LaunchedEffect(seekHint) {
         if (seekHint.isNotEmpty()) { delay(600); seekHint = "" }
     }
-
-    val fraction = if (durationMs > 0L) (currentMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         AndroidView(
@@ -491,7 +528,7 @@ fun NativeXPlayer(
                                 val start = origin ?: player.currentPosition
                                 origin = start
                                 val target = NativePlayerMath.seek(start, dx, durationMs)
-                                player.seekTo(target)
+                                scrubber.move(target)
                                 currentMs = target
                                 pointer.consume()
                             } else if (!transformed &&
@@ -505,6 +542,7 @@ fun NativeXPlayer(
                         }
                     }
                 } while (event.changes.any { it.pressed })
+                scrubber.end()
 
                 val tapLimit = with(density) { 10.dp.toPx() }
                 val verticalLimit = with(density) { 85.dp.toPx() }
@@ -515,6 +553,7 @@ fun NativeXPlayer(
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
                     val direction = if (dy < 0) 1 else -1
                     switched = true
+                    val wasPlaying = player.playWhenReady
                     player.pause()
                     switchHint = direction
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -529,6 +568,8 @@ fun NativeXPlayer(
                         if (currentStream === before && !isLoading) {
                             launch { videoAlpha.animateTo(1f, tween(180)) }
                             dragY.animateTo(0f, tween(180))
+                            if (wasPlaying && lifecycleOwner.lifecycle.currentState
+                                    .isAtLeast(Lifecycle.State.RESUMED)) player.play()
                         }
                     }
                 } else if (isTap) {
@@ -619,7 +660,7 @@ fun NativeXPlayer(
                     .padding(start = 14.dp, bottom = avatarBottom)
                     .size(46.dp)
                     .background(Color(0x55000000), CircleShape)
-                    .pointerInput(Unit) { detectTapGestures(onTap = { onAvatar() }) },
+                    .pointerInput(Unit) { detectTapGestures(onTap = { openAvatar() }) },
                 contentAlignment = Alignment.Center
             ) {
                 RemoteAvatar(avatarUrl, Modifier.size(44.dp))
@@ -712,15 +753,19 @@ fun NativeXPlayer(
                         )
                     }
                     Box(Modifier.weight(1f)) {
+                        // Read here (not in the player's body): only the controls recompose
+                        // on every progress tick.
                         NativeTimeline(
-                            value = fraction,
+                            value = if (durationMs > 0L)
+                                (currentMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
                             onChange = { target ->
                                 if (durationMs > 0) {
                                     currentMs = (target.coerceIn(0f, 1f) * durationMs).toLong()
-                                    player.seekTo(currentMs)
+                                    scrubber.move(currentMs)
                                     showControls()
                                 }
                             },
+                            onDone = { scrubber.end() },
                             touchHeight = if (isLandscape) 64.dp else 80.dp,
                             thickness = timelineThickness
                         )
@@ -734,7 +779,9 @@ fun NativeXPlayer(
 /** My Player's thin timeline: a line ([thickness] dp, set in 設定) with a large touch target. */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight: Dp, thickness: Int = 4) {
+private fun NativeTimeline(
+    value: Float, onChange: (Float) -> Unit, onDone: () -> Unit, touchHeight: Dp, thickness: Int = 4
+) {
     val line = thickness.coerceIn(2, 12).dp
     val knob = (thickness.coerceIn(2, 12) * 2 + 6).dp
     val played = PlayerAccent
@@ -742,6 +789,7 @@ private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight:
     Slider(
         value = value.coerceIn(0f, 1f),
         onValueChange = onChange,
+        onValueChangeFinished = onDone,
         modifier = Modifier.fillMaxWidth().height(touchHeight),
         colors = SliderDefaults.colors(
             thumbColor = played, activeTrackColor = played, inactiveTrackColor = unplayed
@@ -758,6 +806,39 @@ private fun NativeTimeline(value: Float, onChange: (Float) -> Unit, touchHeight:
     )
 }
 
+/**
+ * Seeking on every touch event (100+/s) restarted decoding each time and the picture froze
+ * while dragging. While the finger moves: at most ~8 seeks a second, to the nearest key
+ * frame; on release one exact seek.
+ */
+@OptIn(UnstableApi::class)
+private class NativeScrubber(private val player: ExoPlayer) {
+    private var lastAt = 0L
+    private var pending = 0L
+    var active = false
+        private set
+
+    fun move(position: Long) {
+        if (!active) {
+            active = true
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        }
+        pending = position
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAt >= 120L) {
+            lastAt = now
+            player.seekTo(position)
+        }
+    }
+
+    fun end() {
+        if (!active) return
+        active = false
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
+        player.seekTo(pending)
+    }
+}
+
 private fun boundedPan(pan: Offset, zoom: Float, width: Float, height: Float): Offset {
     val dx = (zoom - 1f).coerceAtLeast(0f) * width / 2f
     val dy = (zoom - 1f).coerceAtLeast(0f) * height / 2f
@@ -771,6 +852,13 @@ private object AvatarCache {
     fun put(url: String, image: ImageBitmap) { map.put(url, image) }
 }
 
+/** URL.openStream() waits forever on a dead connection; this gives up. */
+internal fun openWithTimeout(url: String): java.io.InputStream =
+    java.net.URL(url).openConnection().apply {
+        connectTimeout = 10_000
+        readTimeout = 15_000
+    }.getInputStream()
+
 /** Small network image (the author's avatar) without an image library. */
 @Composable
 internal fun RemoteAvatar(url: String, modifier: Modifier) {
@@ -779,7 +867,7 @@ internal fun RemoteAvatar(url: String, modifier: Modifier) {
         if (url.isBlank() || bitmap != null) return@LaunchedEffect
         bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                java.net.URL(url).openStream().use { input ->
+                openWithTimeout(url).use { input ->
                     android.graphics.BitmapFactory.decodeStream(input)?.asImageBitmap()
                 }
             }.getOrNull()
