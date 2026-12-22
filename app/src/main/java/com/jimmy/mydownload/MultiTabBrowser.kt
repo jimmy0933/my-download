@@ -4135,7 +4135,7 @@ fun MultiTabBrowser(
                 "偵測",
                 "strict=" + strictActive + " 影片ID=" + mediaId.ifBlank { "無" } +
                     " 已捕捉=" + discovered.size + " 關聯=" + associated.size +
-                    " 使用=" + all.size
+                    " 使用=" + all.size + " 標題=" + title.take(40)
             )
             if (all.isEmpty()) {
                 discoveryMessage = if (strictActive)
