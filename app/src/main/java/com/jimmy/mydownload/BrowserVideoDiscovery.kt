@@ -299,7 +299,35 @@ object BrowserVideoDiscovery {
         if(node.querySelector('[aria-label*="喜歡"],[aria-label*="Like" i]'))card=node;
       }
       if(!card)return '';
-      const junk=/^(?:顯示更多|显示更多|Show more|…|\.\.\.|·|翻譯自.*|翻译自.*|Translated from.*|顯示原文|显示原文|Show original|\d{1,2}:\d{2}|-?\d{1,2}:\d{2}:\d{2}|[\d,.]+[KkMm萬万]?|\d+x)$/;
+      const junk=/^(?:取消|Cancel|確定|關閉|Close|追蹤|關注|跟隨|正在追蹤|正在關注|正在跟隨|Follow|Following|顯示更多|显示更多|Show more|…|\.\.\.|·|翻譯自.*|翻译自.*|Translated from.*|顯示原文|显示原文|Show original|\d{1,2}:\d{2}|-?\d{1,2}:\d{2}:\d{2}|[\d,.]+[KkMm萬万]?|\d+x)$/;
+      // The author row: avatar with the display name beside it (not always a link), then
+      // the handle. Collect the name's spellings and the avatar's box to leave them out.
+      const isAuthor=a=>(a.getAttribute('href')||'').split(/[?#]/)[0].toLowerCase().replace(/\/$/,'')==='/'+handle;
+      const squash=v=>(v||'').replace(/\s+/g,' ').trim();
+      const names=new Set();
+      let avatar=null;
+      for(const a of document.querySelectorAll('a[href]')){
+        if(!isAuthor(a))continue;
+        const name=squash(a.textContent);
+        if(name&&name.length<=60&&name[0]!=='@')names.add(name);
+        if(!card.contains(a))continue;
+        const q=a.getBoundingClientRect();
+        if(!avatar&&q.width>=20&&q.width<=110&&Math.abs(q.width-q.height)<=10)avatar=q;
+      }
+      if(!avatar){
+        const img=card.querySelector('img[src*="profile_images/"]');
+        const q=img&&img.getBoundingClientRect();
+        if(q&&q.width>=20&&q.width<=110)avatar=q;
+      }
+      const besideAvatar=t=>{
+        if(!avatar)return false;
+        const range=document.createRange();range.selectNodeContents(t);
+        const q=range.getClientRects()[0];
+        if(!q||!q.width)return false;
+        const y=(q.top+q.bottom)/2;
+        return q.left>=avatar.right-4&&y>=avatar.top-4&&y<=(avatar.top+avatar.bottom)/2+4;
+      };
+      let handleSeen=false;
       const out=[];
       const walker=document.createTreeWalker(card,NodeFilter.SHOW_TEXT);
       let t;
@@ -311,10 +339,15 @@ object BrowserVideoDiscovery {
         const link=el.closest('a[href]');
         if(link){
           const h=(link.getAttribute('href')||'').split(/[?#]/)[0].toLowerCase();
-          if(h==='/'+handle)continue;
+          if(h==='/'+handle){
+            // Everything before the author's handle is the author row, not the caption.
+            if(!handleSeen&&v.toLowerCase()==='@'+handle){handleSeen=true;out.length=0;}
+            continue;
+          }
         }
-        if(/^@\w{1,15}$/.test(v)){ if(out.length)out.pop(); continue; } // handle: drop it and the name before it
-        if(junk.test(v))continue;
+        if(!handleSeen&&v.toLowerCase()==='@'+handle){handleSeen=true;out.length=0;continue;}
+        if(!link&&!handleSeen&&/^@\w{1,15}$/.test(v)){ if(out.length)out.pop(); continue; }
+        if(junk.test(v)||names.has(v)||besideAvatar(t))continue;
         out.push(v);
       }
       return out.join(' ').slice(0,1200);
