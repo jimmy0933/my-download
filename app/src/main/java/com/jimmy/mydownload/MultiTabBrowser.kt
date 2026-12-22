@@ -282,6 +282,11 @@ private class TabViewState(record: BrowserTabRecord) {
      * its own history entries on these transitions.
      */
     val returnStack = ArrayList<ReturnPoint>()
+    /** Post id -> the clip (media id) its list showed when it was tapped / stepped to. */
+    val expectedClips = HashMap<String, String>()
+    /** Viewer page whose clip is being looked up, and since when. */
+    var resolvingUrl = ""
+    var resolvingSince = 0L
     /**
      * Viewer tab: the page on screen is browsed as a web page (an author's profile, and the
      * posts / pictures opened from it), so the built-in player must not cover it.
@@ -1739,6 +1744,7 @@ private val X_VIEW_IN_TAB_SCRIPT = """
 
   const MAX_TAP_MS=350, MAX_MOVE=14;
   let start=null, swallowClickUntil=0;
+  const clipIdOf=__CLIP__;
   // An author's profile timeline counts as a list too: its clips open in the built-in
   // player in their own tab, so the profile stays exactly where it was.
   const profilePage=()=>
@@ -1809,6 +1815,13 @@ private val X_VIEW_IN_TAB_SCRIPT = """
       dbg('略過:不是影片區 '+e.target.tagName+' mb='+(!!mb)+' 影片='+hasVideo);
       return null;
     }
+    // Tapped the clip inside a quoted post: that post's clip, when its link is there.
+    const quote=player.closest('[role="link"][tabindex]:not(a)');
+    if(quote&&quote!==article&&article.contains(quote)){
+      const own=player.closest('a[href*="/status/"]')||quote.querySelector('a[href*="/status/"]');
+      const id=own&&grab(own.getAttribute('href'));
+      if(id){dbg('命中引用貼文的影片 id='+id);return id;}
+    }
     // The post's own timestamp link, never a quoted post's.
     for(const time of article.querySelectorAll('a[href*="/status/"] time')){
       const a=time.closest('a');
@@ -1851,7 +1864,9 @@ private val X_VIEW_IN_TAB_SCRIPT = """
     }
     if(!id)return;
     const t=e.touches[0];
-    start={x:t.clientX,y:t.clientY,time:performance.now(),id};
+    let clip='';
+    try{clip=clipIdOf(e.target.closest('article'),t.clientX,t.clientY);}catch(_){}
+    start={x:t.clientX,y:t.clientY,time:performance.now(),id,clip,handle:curHandle};
   },{capture:true,passive:true});
   document.addEventListener('touchmove',e=>{
     if(!start)return;
@@ -1866,16 +1881,17 @@ private val X_VIEW_IN_TAB_SCRIPT = """
       try{console.log('[MDVIT] 略過:按太久 '+Math.round(performance.now()-s.time)+'ms');}catch(_){}
       return;
     }
-    try{console.log('[MDVIT] 攔截成功 → 開分頁 '+s.id);}catch(_){}
+    try{console.log('[MDVIT] 攔截成功 → 開分頁 '+s.id+' 影片='+(s.clip||'未知'));}catch(_){}
     if(e.cancelable)e.preventDefault();
     e.stopImmediatePropagation();
     swallowClickUntil=performance.now()+700;
     // Handled natively (WebViewClient): opens a new tab, leaves this page as is.
     // Straight to X's player route when the author is known, skipping the post page.
-    const target=curHandle&&curHandle!=='i'?
-      'https://x.com/'+curHandle+'/status/'+s.id+'/mediaviewer':
+    const target=s.handle&&s.handle!=='i'?
+      'https://x.com/'+s.handle+'/status/'+s.id+'/mediaviewer':
       'https://x.com/i/status/'+s.id;
-    location.href='mydownloadviewer://open?u='+encodeURIComponent(target);
+    location.href='mydownloadviewer://open?u='+encodeURIComponent(target)+
+      '&v='+s.clip;
   },{capture:true,passive:false});
   // List pages: links that lead to other websites are not allowed to open.
   const xHost=h=>/(?:^|\.)(?:x\.com|twitter\.com|twimg\.com)$/i.test(h);
@@ -1897,7 +1913,7 @@ private val X_VIEW_IN_TAB_SCRIPT = """
     }
   },{capture:true});
 })()
-""".trimIndent()
+""".trimIndent().replace("__CLIP__", X_CLIP_ID_JS)
 
 /** What fills the screen in X's viewer: "video", "photo", or "" (still loading). */
 private const val X_VIEWER_KIND_SCRIPT = "(function(){var w=innerWidth,h=innerHeight;" +
@@ -1967,6 +1983,14 @@ private val X_LIST_SWIPE_SCRIPT = """
 })()
 """.trimIndent()
 
+/** JS: the media id of the clip shown in a post (at a point if given), "" if not certain. */
+private const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\\/(\\d{6,22})/;" +
+    "var all={},hit='';a.querySelectorAll('video,img[src*=\"_thumb/\"],[style*=\"_thumb/\"]').forEach(function(e){" +
+    "var m=re.exec(e.poster||'')||re.exec(e.currentSrc||e.src||'')||re.exec(e.getAttribute('style')||'');if(!m)return;" +
+    "all[m[1]]=1;var r=e.getBoundingClientRect();" +
+    "if(!hit&&x!=null&&r.width>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom)hit=m[1];});" +
+    "var k=Object.keys(all);return hit||(k.length===1?k[0]:'');})"
+
 /** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
 private fun xListNeighborScript(currentId: String, dir: Int): String = """
 (() => {
@@ -1995,6 +2019,7 @@ private fun xListNeighborScript(currentId: String, dir: Int): String = """
     const x=list[k];
     if(x.i&&hasVid(x.a)){
       try{x.a.scrollIntoView({block:'center'});}catch(_){}
+      try{x.i.v=__CLIP__(x.a);}catch(_){}
       return JSON.stringify(x.i);
     }
   }
@@ -2008,6 +2033,7 @@ private fun xListNeighborScript(currentId: String, dir: Int): String = """
   return 'none';
 })()
 """.trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
+    .replace("__CLIP__", X_CLIP_ID_JS)
 
 /**
  * Viewer tabs only. The post page opened from a list shows the video inline and
@@ -2975,7 +3001,7 @@ fun MultiTabBrowser(
     }
 
     /** Opens an X video from a list in a new tab; the list's WebView stays untouched. */
-    fun openViewerTab(parent: TabViewState, parentWeb: WebView?, url: String) {
+    fun openViewerTab(parent: TabViewState, parentWeb: WebView?, url: String, clip: String = "") {
         if (!BrowserAddress.isWebUrl(url) || !BrowserVideoDiscovery.isXPage(url)) return
         // Silence the list's inline video before the tab is hidden.
         parentWeb?.evaluateJavascript(
@@ -2998,6 +3024,7 @@ fun MultiTabBrowser(
         // Direct player route skips the post page. If it shows no video within a few
         // seconds (X refused a cold load), fall back to the post page + auto-enter.
         val postId = Regex("/status/(\\d+)").find(url)?.groupValues?.get(1)
+        if (postId != null && clip.isNotBlank()) child.expectedClips[postId] = clip
         if (postId != null && url.endsWith("/mediaviewer", ignoreCase = true)) {
             webViews[child.id]?.let { viewerNoVideoFallback(child, it, postId) }
                 ?: host.postDelayed({
@@ -3077,6 +3104,7 @@ fun MultiTabBrowser(
             val id = json.optString("id")
             val handle = json.optString("h")
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
+            json.optString("v").takeIf { it.isNotBlank() }?.let { tab.expectedClips[id] = it }
             viewerWeb.loadUrl("https://x.com/" + handle + "/status/" + id + "/mediaviewer")
             viewerNoVideoFallback(tab, viewerWeb, id)
           }
@@ -3210,8 +3238,30 @@ fun MultiTabBrowser(
     fun resolveNativeStream(tab: TabViewState, web: WebView) {
         val pageUrl = tab.url
         web.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { raw ->
-            val mediaId = BrowserVideoDiscovery.decode(raw).videos.singleOrNull()?.mediaId.orEmpty()
-            if (mediaId.isBlank() || tab.url != pageUrl) return@evaluateJavascript
+            if (tab.url != pageUrl) return@evaluateJavascript
+            val scanned = BrowserVideoDiscovery.decode(raw).videos.singleOrNull()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (tab.resolvingUrl != pageUrl) {
+                tab.resolvingUrl = pageUrl
+                tab.resolvingSince = now
+            }
+            // The clip that was tapped wins. X preloads the next one, so what the page is
+            // downloading can be another clip; only if the tapped one never loads (e.g. the
+            // second clip of a post) take what is on screen.
+            val expected = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1)
+                ?.let { tab.expectedClips[it] }.orEmpty()
+            val waited = now - tab.resolvingSince
+            val seen = scanned?.mediaId.orEmpty()
+            val sure = scanned?.mediaIdSure == true
+            val useExpected = expected.isNotBlank() &&
+                (seen.isBlank() || waited < (if (sure) 3_500L else 8_000L))
+            val mediaId = if (useExpected) expected else seen
+            val basis = when {
+                useExpected -> "點擊"
+                sure -> "畫面"
+                else -> "推測"
+            }
+            if (mediaId.isBlank()) return@evaluateJavascript
             // Right after a swipe the previous clip can still be the "active" one in the DOM:
             // never re-play it for the new page.
             val previous = nativeStreams[tab.id]
@@ -3257,7 +3307,8 @@ fun MultiTabBrowser(
                 }
                 nativeStreams[tab.id] = NativeEntry(pageUrl, stream, mediaId)
                 refreshNativeActions(tab, web, 400L)
-                AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size)
+                AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size +
+                    " 依據=" + basis + (if (seen.isNotBlank() && seen != mediaId) " 畫面判斷=" + seen else ""))
                 val external = DownloadSettings.streamPlayer(context)
                 if (external != VideoPlayerApps.BUILT_IN && stream.audio == null) {
                     // Another app plays this clip once; the tab shows X's page meanwhile.
@@ -3515,8 +3566,10 @@ fun MultiTabBrowser(
                 if (request == null || !request.isForMainFrame) return false
                 val url = request.url.toString()
                 if (url.startsWith("mydownloadviewer://")) {
+                    val clip = request.url.getQueryParameter("v").orEmpty()
+                        .takeIf { it.matches(Regex("\\d{6,22}")) }.orEmpty()
                     request.url.getQueryParameter("u")?.let { target ->
-                        web.post { openViewerTab(tab, web, target) }
+                        web.post { openViewerTab(tab, web, target, clip) }
                     }
                     return true
                 }
@@ -4051,7 +4104,15 @@ fun MultiTabBrowser(
             }
             // If the active clip source is still a blob, the media-ID filter
             // inside offerDetectedVideo prevents mixing resources between posts.
-            offerDetectedVideo(activeVideo, strictActive = true)
+            // The built-in player knows which clip it is playing: download exactly that one.
+            val playing = nativeStreams[tabId]
+                ?.takeIf { it.pageUrl == selected.url && nativeHidden[tabId] != selected.url }?.mediaId
+            offerDetectedVideo(
+                if (playing.isNullOrBlank()) activeVideo
+                else activeVideo.copy(
+                    mediaId = playing,
+                    url = activeVideo.url.takeIf { MediaCandidateResolver.mediaId(it) == playing }.orEmpty()
+                ), strictActive = true)
             onResolved?.invoke()
         }
     }

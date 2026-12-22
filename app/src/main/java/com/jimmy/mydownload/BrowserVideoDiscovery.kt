@@ -13,7 +13,9 @@ data class VisibleVideo(
     val top: Float,
     val mediaId: String = "",
     val postText: String = "",
-    val postUrl: String = ""
+    val postUrl: String = "",
+    /** False when [mediaId] is only a guess from the segments being downloaded. */
+    val mediaIdSure: Boolean = false
 )
 data class VisibleVideos(
     val viewportWidth: Float = 1f,
@@ -61,7 +63,8 @@ object BrowserVideoDiscovery {
                 add(VisibleVideo(
                     item.optString("src"), right, top,
                     item.optString("mediaId").takeIf { it.matches(Regex("""\d{6,22}""")) }.orEmpty(),
-                    item.optString("postText"), item.optString("postUrl")
+                    item.optString("postText"), item.optString("postUrl"),
+                    item.optBoolean("mediaIdSure")
                 ))
             }
         }, pageText, pagePostUrl)
@@ -193,6 +196,10 @@ object BrowserVideoDiscovery {
     article?.querySelector('img[src*="twimg.com"]')?.src || '';
   const idRegexThumb=/(?:ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\/(\d+)/;
   const idRegexMedia=/(?:ext_tw_video|amplify_video|tweet_video|tv_video)\/(\d+)/;
+  // IDs grow with time and a clip is uploaded before its post: a newer ID is another clip.
+  const possible=id=>!!id&&(!currentStatus||id.length<currentStatus.length||
+    (id.length===currentStatus.length&&id<=currentStatus));
+  const pick=m=>m&&possible(m[1])?m[1]:'';
   // X's newer /mediaviewer cards have no poster and a blob: source, so also look for
   // a thumbnail in the video's own card (img or CSS background), stopping before a
   // container that holds another video.
@@ -202,11 +209,56 @@ object BrowserVideoDiscovery {
       if(node===document.body||node===document.documentElement||node.id==='layers')break;
       if(node.querySelectorAll('video').length>1)break;
       for(const el of node.querySelectorAll('img[src*="_thumb/"],[style*="_thumb/"]')){
+        // Only a cover lying on this video; the container may hold the next card's too.
+        const q=el.getBoundingClientRect();
+        if(Math.min(q.right,rect.right)-Math.max(q.left,rect.left)<20||
+            Math.min(q.bottom,rect.bottom)-Math.max(q.top,rect.top)<20)continue;
         const text=(el.getAttribute('src')||'')+' '+(el.getAttribute('style')||'');
-        const m=idRegexThumb.exec(text);
-        if(m)return m[1];
+        const id=pick(idRegexThumb.exec(text));
+        if(id)return id;
       }
     }
+    return '';
+  };
+  // The clip X's own player component was given: climb from this video through the page's
+  // component data (read only) until a level names exactly one clip.
+  const componentId=()=>{
+    try{
+      let host=video,key='';
+      for(let i=0;host&&i<8;i++,host=host.parentElement){
+        if(host.querySelectorAll('video').length>1)return '';
+        key=Object.keys(host).find(k=>k.startsWith('__reactFiber$'))||'';
+        if(key)break;
+      }
+      if(!key)return '';
+      let fiber=host[key],budget=3000;
+      for(let level=0;fiber&&level<40&&budget>0;level++,fiber=fiber.return){
+        const dom=fiber.stateNode;
+        if(dom instanceof Element&&dom.querySelectorAll('video').length>1)return '';
+        const ids=new Set(),seen=new Set();
+        const scan=(value,depth)=>{
+          if(budget--<=0||value==null)return;
+          if(typeof value==='string'){
+            if(value.length>600)return;
+            const m=idRegexThumb.exec(value)||idRegexMedia.exec(value)||
+              /^(?:7|13|16)_(\d{6,22})$/.exec(value);
+            if(m)ids.add(m[1]);
+            return;
+          }
+          if(typeof value!=='object'||depth>4||seen.has(value)||value instanceof Node||
+              value.${'$'}${'$'}typeof)return;
+          seen.add(value);
+          for(const k of Object.keys(value)){
+            if(k==='children')continue;
+            let next;try{next=value[k];}catch(_){continue;}
+            scan(next,depth+1);
+          }
+        };
+        scan(fiber.memoizedProps,0);
+        if(ids.size>1)return '';
+        if(ids.size===1){const id=[...ids][0];return possible(id)?id:'';}
+      }
+    }catch(_){}
     return '';
   };
   // Last resort: the media ID the player is fetching segments for right now. The
@@ -224,7 +276,7 @@ object BrowserVideoDiscovery {
       const counts={};
       for(const e of list){
         const m=idRegexMedia.exec(e.name);
-        if(m)counts[m[1]]=(counts[m[1]]||0)+1;
+        if(m&&possible(m[1]))counts[m[1]]=(counts[m[1]]||0)+1;
       }
       let best='',n=0;
       for(const k in counts)if(counts[k]>n){best=k;n=counts[k];}
@@ -269,17 +321,15 @@ object BrowserVideoDiscovery {
     }catch(_){return '';}
   };
   if(!text)text=mediaviewerText();
-  const mediaId=(
-    idRegexThumb.exec(thumb) ||
-    idRegexMedia.exec(src) ||
-    [,nearbyThumbId() || recentSegmentId()]
-  )[1];
+  const sureId=pick(idRegexThumb.exec(video.poster||'')) || pick(idRegexMedia.exec(src)) ||
+    componentId() || nearbyThumbId() || pick(idRegexThumb.exec(thumb));
+  const mediaId=sureId || recentSegmentId();
   result.pageText=text.slice(0,1200);
   result.pagePostUrl=url || (currentStatus?location.href:'');
   result.videos.push({
     // The visible active video may be partially clipped by a carousel edge.
     // Keep coordinates valid for the Android decoder without changing the DOM.
-    src,right:Math.max(0,rect.right),top:Math.max(0,rect.top),mediaId,
+    src,right:Math.max(0,rect.right),top:Math.max(0,rect.top),mediaId,mediaIdSure:!!sureId,
     postText:result.pageText,postUrl:result.pagePostUrl
   });
   return JSON.stringify(result);
