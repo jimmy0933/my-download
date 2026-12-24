@@ -1985,6 +1985,13 @@ private val X_LIST_SWIPE_SCRIPT = """
 })()
 """.trimIndent()
 
+/** Viewer page under the built-in player: its own videos never make a sound. Idempotent. */
+private const val X_VIEWER_SILENCE_SCRIPT = "(function(){if(window.__mdSilence)return;window.__mdSilence=1;" +
+    "function f(e){var v=e.target;if(v&&v.tagName==='VIDEO'&&!v.muted&&" +
+    "/\\/status\\/\\d+\\/mediaviewer\\/?$/i.test(location.pathname))v.muted=true;}" +
+    "['play','playing','volumechange'].forEach(function(n){document.addEventListener(n,f,true);});" +
+    "document.querySelectorAll('video').forEach(function(v){f({target:v});});})()"
+
 /** JS: the media id of the clip shown in a post (at a point if given), "" if not certain. */
 private const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\\/(\\d{6,22})/;" +
     "var all={},hit='';a.querySelectorAll('video,img[src*=\"_thumb/\"],[style*=\"_thumb/\"]').forEach(function(e){" +
@@ -3007,6 +3014,135 @@ fun MultiTabBrowser(
         tabs.map { it.id }.filter { it != main && it !in keep }.forEach { closeTab(it) }
     }
 
+    /** Like / bookmark buttons of the clip on screen in the (hidden) X page. */
+    val nativeActionScript = """
+(function(){
+  function pick(re){var best=null;document.querySelectorAll('button,[role="button"]').forEach(function(b){
+    if(best)return;var l=(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('data-testid')||'');
+    if(!re.test(l))return;var r=b.getBoundingClientRect();
+    if(r.width<8||r.height<8||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)return;
+    best={b:b,r:r};});return best;}
+  function st(p,on){if(!p)return null;var l=(p.b.getAttribute('aria-label')||'')+' '+(p.b.getAttribute('data-testid')||'');
+    return {x:p.r.left+p.r.width/2,y:p.r.top+p.r.height/2,on:on.test(l)};}
+  var lk=pick(/喜歡|(^|\s)(un)?like/i),bm=pick(/書籤|bookmark/i);
+  // The clip author's avatar: a small square profile link (with its image) on screen.
+  var av=null;
+  document.querySelectorAll('a[href]').forEach(function(a){
+    if(av)return;var h=(a.getAttribute('href')||'').split('?')[0];
+    if(!/^\/[A-Za-z0-9_]{1,15}\/?$/.test(h))return;
+    var r=a.getBoundingClientRect();
+    if(r.width<24||r.width>110||Math.abs(r.width-r.height)>10||r.bottom<=0||r.top>=innerHeight)return;
+    var img=a.querySelector('img');var src=img&&(img.currentSrc||img.src)||'';
+    if(!src){var bg=a.querySelector('[style*="background-image"]');
+      var m=bg&&/url\(["']?([^"')]+)/.exec(bg.style.backgroundImage||'');if(m)src=m[1];}
+    av={h:h.replace(/^\/|\/$/g,''),src:src};
+  });
+  return JSON.stringify({like:st(lk,/已喜歡|unlike|liked/i),bm:st(bm,/已加入書籤|移除書籤|removeBookmark|bookmarked/i),
+    av:av,dpr:window.devicePixelRatio||1});
+})()
+""".trimIndent()
+
+    fun refreshNativeActions(tab: TabViewState, web: WebView, delayMs: Long = 0L,
+                             onDone: ((JSONObject?) -> Unit)? = null) {
+        host.postDelayed({
+            if (webViews[tab.id] !== web) return@postDelayed
+            web.evaluateJavascript(nativeActionScript) { raw ->
+                val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
+                nativeLiked[tab.id] = json?.optJSONObject("like")?.optBoolean("on")
+                nativeBookmarked[tab.id] = json?.optJSONObject("bm")?.optBoolean("on")
+                json?.optJSONObject("av")?.let { av ->
+                    val handle = av.optString("h")
+                    if (handle.isNotBlank()) nativeAvatar[tab.id] = handle to av.optString("src")
+                }
+                onDone?.invoke(json)
+            }
+        }, delayMs)
+    }
+
+    /**
+     * Master playlist first (it carries audio), else the best MP4, else the best video
+     * variant plus the audio playlist. [urls] must all belong to one clip.
+     */
+    fun pickNativeStream(urls: List<String>): NativeXStream? {
+        fun pixels(u: String): Int = Regex("(\\d{2,4})[x×](\\d{2,4})")
+            .find(MediaCandidateResolver.resolution(u) ?: "")
+            ?.let { it.groupValues[1].toInt() * it.groupValues[2].toInt() } ?: 0
+        val hls = urls.filter { BrowserVideoDiscovery.kind(it) == "hls" }
+        val master = hls.firstOrNull {
+            !it.contains("/avc1/", true) && !it.contains("/mp4a/", true) &&
+                !it.contains("/hevc/", true)
+        }
+        val mp4 = urls.filter { BrowserVideoDiscovery.kind(it) == "mp4" }
+            .maxByOrNull { pixels(it) }
+        val avc = hls.filter { it.contains("/avc1/", true) }
+        // Phones may not decode 4K smoothly: prefer up to 1080p for the variant.
+        val variant = avc.filter { pixels(it) in 1..2_100_000 }.maxByOrNull { pixels(it) }
+            ?: avc.minByOrNull { pixels(it).takeIf { p -> p > 0 } ?: Int.MAX_VALUE }
+        val audio = hls.firstOrNull { it.contains("/mp4a/", true) }
+        // Masters under /pl/s0/ (clips with subtitles) never show a picture in the
+        // player: go straight to the single-quality variant + audio.
+        val subtitled = master?.contains("/pl/s", true) == true
+        return when {
+            subtitled && variant != null -> NativeXStream(variant, audio, master, null)
+            master != null -> NativeXStream(master, null, variant, audio)
+            mp4 != null -> NativeXStream(mp4, null, variant, audio)
+            variant != null && audio != null -> NativeXStream(variant, audio)
+            variant != null -> NativeXStream(variant)
+            else -> null
+        }
+    }
+
+    /** Hand a clip to the player on screen (or to the external player chosen in settings). */
+    fun publishNativeStream(tab: TabViewState, web: WebView?, entry: NativeEntry, note: String) {
+        nativeStreams[tab.id] = entry
+        if (web != null) refreshNativeActions(tab, web, 400L)
+        AppLog.log("原生播放", "來源 影片ID=" + entry.mediaId + " " + note)
+        val external = DownloadSettings.streamPlayer(context)
+        if (external != VideoPlayerApps.BUILT_IN && entry.stream.audio == null) {
+            // Another app plays this clip once; the tab shows X's page meanwhile.
+            nativeHidden[tab.id] = entry.pageUrl
+            runCatching { VideoPlayerApps.openStream(context, entry.stream.video, external) }
+                .onSuccess { AppLog.log("原生播放", "交給外部播放器 " + external) }
+                .onFailure { e ->
+                    nativeHidden.remove(tab.id)
+                    AppLog.log("原生播放", "外部播放器失敗 " + (e.message ?: ""))
+                    Toast.makeText(context, e.message ?: "外部播放器無法開啟，改用內建播放器",
+                        Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
+
+    /**
+     * The tapped clip usually played inline in its list already, so its stream is known:
+     * start it at once instead of waiting for X to load the viewer page.
+     */
+    fun startKnownClip(tab: TabViewState): Boolean {
+        val pageUrl = tab.url
+        if (!currentXOptions.useNativePlayer || tab.webMode ||
+            !pageUrl.contains("/mediaviewer", ignoreCase = true) ||
+            nativeStreams[tab.id]?.pageUrl == pageUrl) return false
+        val mediaId = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1)
+            ?.let { tab.expectedClips[it] } ?: return false
+        val parent = tabs.firstOrNull { it.id == tab.parentTabId } ?: return false
+        val urls = parent.mediaSources.filter {
+            BrowserVideoDiscovery.kind(it) != null && MediaCandidateResolver.mediaId(it) == mediaId
+        }
+        val stream = pickNativeStream(urls) ?: return false
+        // A lone picture-only variant would play without sound: let the page provide the rest.
+        if (stream.audio == null && stream.video.contains("/avc1/", ignoreCase = true)) return false
+        // Downloads look for the clip among this tab's own sources.
+        urls.forEach { if (it !in tab.mediaSources) tab.mediaSources.add(it) }
+        publishNativeStream(tab, webViews[tab.id], NativeEntry(pageUrl, stream, mediaId),
+            "候選=" + urls.size + " 依據=清單已載入")
+        // The author's avatar needs the page, which is still loading.
+        for (delayMs in longArrayOf(1_500L, 2_500L, 4_000L)) host.postDelayed({
+            val web = webViews[tab.id]
+            if (web != null && tab.url == pageUrl && nativeAvatar[tab.id] == null)
+                refreshNativeActions(tab, web)
+        }, delayMs)
+        return true
+    }
+
     /**
      * X sometimes leaves its player route frozen on a cold load: no <video>, or a video that
      * never gets data / controls (the viewer then shows a still frame, no progress bar).
@@ -3021,21 +3157,29 @@ fun MultiTabBrowser(
             if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
             // The user already moved on to another clip: this check is stale. Acting on it
             // reloaded an OLD clip ("亂跳").
-            if (!tab.url.contains(postId)) return@postDelayed
+            if (!tab.url.contains(postId) || tab.webMode) return@postDelayed
             // Built-in player already has this clip: the page's own (paused) video is
-            // irrelevant and would look "stuck".
-            if (currentXOptions.useNativePlayer && nativeStreams[tab.id]?.pageUrl == tab.url)
-                return@postDelayed
+            // irrelevant and would look "stuck". Only a page without any video matters: the
+            // next swipe needs it.
+            val playing = currentXOptions.useNativePlayer && nativeStreams[tab.id]?.pageUrl == tab.url
             web.evaluateJavascript(
                 "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
                 "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
                 "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
                 "button[aria-label*=\"Mute\" i]');" +
-                "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}" +
+                (if (playing) "" else "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}") +
                 "return ((v.readyState>=2||v.currentTime>0)&&c)?'ok':'stuck:'+v.readyState+':'+c})()"
             ) { raw ->
                 val state = raw.orEmpty().trim('"')
                 if (state == "ok" || webViews[tab.id] !== web) return@evaluateJavascript
+                if (playing) {
+                    if (state == "novideo" && !retried) {
+                        AppLog.log("返回", "影片已播放，但播放頁是空的，重新載入 " + postId)
+                        web.reload()
+                        viewerNoVideoFallback(tab, web, postId, 6000L, true)
+                    }
+                    return@evaluateJavascript
+                }
                 if (!retried && state != "novideo") {
                     AppLog.log("返回", "播放頁卡住（" + state + "），重新載入一次 " + postId)
                     web.reload()
@@ -3081,6 +3225,7 @@ fun MultiTabBrowser(
                 }, 1000L)
         }
         child.parentTabId = parent.id
+        startKnownClip(child)
     }
 
     /** Back on a viewer tab: close it and return to the untouched list tab. */
@@ -3182,8 +3327,9 @@ fun MultiTabBrowser(
      * i.e. scrolls X's viewer underneath by one card; the URL change then makes the
      * native player pick up that clip.
      */
-    fun stepXFeed(tab: TabViewState, dir: Int) {
+    fun stepXFeed(tab: TabViewState, dir: Int, tries: Int = 0) {
         val web = webViews[tab.id] ?: return
+        val fromUrl = tab.url
         // X stacks one full-height card per clip. Align the NEXT/PREVIOUS card exactly with
         // the top of the scroller (scrolling by the viewport height drifted a few pixels per
         // card and sometimes landed between two clips).
@@ -3212,7 +3358,14 @@ fun MultiTabBrowser(
                 "if(!target){sc.scrollBy({top:d*h*(ads+1),behavior:'instant'});return 'more ads='+ads;}" +
                 "sc.scrollBy({top:target.getBoundingClientRect().top-top0,behavior:'instant'});" +
                 "return 'card '+k+'/'+cards.length+(ads?' 跳過廣告='+ads:'');})(" + dir + ")"
-        ) { raw -> AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw) }
+        ) { raw ->
+            AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw)
+            // The clip can start before X's page is ready: swipe as soon as it is.
+            if (raw?.contains("novideo") == true && tries < 12) host.postDelayed({
+                if (webViews[tab.id] === web && tab.url == fromUrl && tab.id == activeId)
+                    stepXFeed(tab, dir, tries + 1)
+            }, 500L)
+        }
     }
 
     /** A real finger-like tap on the WebView at view-pixel coordinates. */
@@ -3233,56 +3386,20 @@ fun MultiTabBrowser(
         }, 70L)
     }
 
-    /** Like / bookmark buttons of the clip on screen in the (hidden) X page. */
-    val nativeActionScript = """
-(function(){
-  function pick(re){var best=null;document.querySelectorAll('button,[role="button"]').forEach(function(b){
-    if(best)return;var l=(b.getAttribute('aria-label')||'')+' '+(b.getAttribute('data-testid')||'');
-    if(!re.test(l))return;var r=b.getBoundingClientRect();
-    if(r.width<8||r.height<8||r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth)return;
-    best={b:b,r:r};});return best;}
-  function st(p,on){if(!p)return null;var l=(p.b.getAttribute('aria-label')||'')+' '+(p.b.getAttribute('data-testid')||'');
-    return {x:p.r.left+p.r.width/2,y:p.r.top+p.r.height/2,on:on.test(l)};}
-  var lk=pick(/喜歡|(^|\s)(un)?like/i),bm=pick(/書籤|bookmark/i);
-  // The clip author's avatar: a small square profile link (with its image) on screen.
-  var av=null;
-  document.querySelectorAll('a[href]').forEach(function(a){
-    if(av)return;var h=(a.getAttribute('href')||'').split('?')[0];
-    if(!/^\/[A-Za-z0-9_]{1,15}\/?$/.test(h))return;
-    var r=a.getBoundingClientRect();
-    if(r.width<24||r.width>110||Math.abs(r.width-r.height)>10||r.bottom<=0||r.top>=innerHeight)return;
-    var img=a.querySelector('img');var src=img&&(img.currentSrc||img.src)||'';
-    if(!src){var bg=a.querySelector('[style*="background-image"]');
-      var m=bg&&/url\(["']?([^"')]+)/.exec(bg.style.backgroundImage||'');if(m)src=m[1];}
-    av={h:h.replace(/^\/|\/$/g,''),src:src};
-  });
-  return JSON.stringify({like:st(lk,/已喜歡|unlike|liked/i),bm:st(bm,/已加入書籤|移除書籤|removeBookmark|bookmarked/i),
-    av:av,dpr:window.devicePixelRatio||1});
-})()
-""".trimIndent()
-
-    fun refreshNativeActions(tab: TabViewState, web: WebView, delayMs: Long = 0L,
-                             onDone: ((JSONObject?) -> Unit)? = null) {
-        host.postDelayed({
-            if (webViews[tab.id] !== web) return@postDelayed
-            web.evaluateJavascript(nativeActionScript) { raw ->
-                val json = runCatching { JSONObject(JSONArray("[" + raw + "]").getString(0)) }.getOrNull()
-                nativeLiked[tab.id] = json?.optJSONObject("like")?.optBoolean("on")
-                nativeBookmarked[tab.id] = json?.optJSONObject("bm")?.optBoolean("on")
-                json?.optJSONObject("av")?.let { av ->
-                    val handle = av.optString("h")
-                    if (handle.isNotBlank()) nativeAvatar[tab.id] = handle to av.optString("src")
-                }
-                onDone?.invoke(json)
-            }
-        }, delayMs)
-    }
-
     /** Taps X's own Like ("like") or Bookmark ("bm") button with a real touch. */
-    fun tapNativeAction(tab: TabViewState, which: String) {
+    fun tapNativeAction(tab: TabViewState, which: String, onlyTurnOn: Boolean = false, tries: Int = 0) {
         val web = webViews[tab.id] ?: return
-        refreshNativeActions(tab, web) { json ->
+        val pageUrl = tab.url
+        refreshNativeActions(tab, web, if (tries > 0) 800L else 0L) { json ->
+            if (tab.url != pageUrl) return@refreshNativeActions
             val button = json?.optJSONObject(which)
+            // Already liked / bookmarked on X: another tap would remove it.
+            if (onlyTurnOn && button?.optBoolean("on") == true) return@refreshNativeActions
+            if (button == null && tries < 6) {
+                // The page may still be loading behind the player.
+                tapNativeAction(tab, which, onlyTurnOn, tries + 1)
+                return@refreshNativeActions
+            }
             if (button == null) {
                 Toast.makeText(context, "找不到 X 的" + (if (which == "like") "喜歡" else "書籤") +
                     "按鈕，請點地球鈕切回網頁操作", Toast.LENGTH_SHORT).show()
@@ -3301,6 +3418,7 @@ fun MultiTabBrowser(
      * else the best MP4, else the best video variant plus the audio playlist.
      */
     fun resolveNativeStream(tab: TabViewState, web: WebView) {
+        if (startKnownClip(tab)) return
         val pageUrl = tab.url
         web.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { raw ->
             if (tab.url != pageUrl) return@evaluateJavascript
@@ -3330,63 +3448,33 @@ fun MultiTabBrowser(
             // Right after a swipe the previous clip can still be the "active" one in the DOM:
             // never re-play it for the new page.
             val previous = nativeStreams[tab.id]
-            if (previous != null && previous.pageUrl != pageUrl && previous.mediaId == mediaId)
-                return@evaluateJavascript
+            if (previous != null && previous.pageUrl != pageUrl && previous.mediaId == mediaId) {
+                val post = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1)
+                if (post != null && post ==
+                    Regex("/status/(\\d+)").find(previous.pageUrl)?.groupValues?.get(1)) {
+                    // Same post, X only rewrote its address: keep playing.
+                    nativeStreams[tab.id] = previous.copy(pageUrl = pageUrl)
+                    return@evaluateJavascript
+                }
+                // Two posts can share one clip: believe it once the page has settled.
+                if (!useExpected && (!sure || waited < 3_000L)) return@evaluateJavascript
+            }
             web.evaluateJavascript(BrowserVideoDiscovery.RESOURCE_SCAN_SCRIPT) { res ->
                 if (tab.url != pageUrl || webViews[tab.id] !== web) return@evaluateJavascript
                 val urls = (tab.mediaSources + BrowserVideoDiscovery.decodeResourceList(res))
                     .filter { BrowserVideoDiscovery.kind(it) != null &&
                         MediaCandidateResolver.mediaId(it) == mediaId }
                     .distinct()
-                fun pixels(u: String): Int = Regex("(\\d{2,4})[x×](\\d{2,4})")
-                    .find(MediaCandidateResolver.resolution(u) ?: "")
-                    ?.let { it.groupValues[1].toInt() * it.groupValues[2].toInt() } ?: 0
-                val hls = urls.filter { BrowserVideoDiscovery.kind(it) == "hls" }
-                val master = hls.firstOrNull {
-                    !it.contains("/avc1/", true) && !it.contains("/mp4a/", true) &&
-                        !it.contains("/hevc/", true)
-                }
-                val mp4 = urls.filter { BrowserVideoDiscovery.kind(it) == "mp4" }
-                    .maxByOrNull { pixels(it) }
-                val avc = hls.filter { it.contains("/avc1/", true) }
-                // Phones may not decode 4K smoothly: prefer up to 1080p for the variant.
-                val variant = avc.filter { pixels(it) in 1..2_100_000 }.maxByOrNull { pixels(it) }
-                    ?: avc.minByOrNull { pixels(it).takeIf { p -> p > 0 } ?: Int.MAX_VALUE }
-                val audio = hls.firstOrNull { it.contains("/mp4a/", true) }
-                // Masters under /pl/s0/ (clips with subtitles) never show a picture in the
-                // player: go straight to the single-quality variant + audio.
-                val subtitled = master?.contains("/pl/s", true) == true
-                val stream = when {
-                    subtitled && variant != null -> NativeXStream(variant, audio, master, null)
-                    master != null -> NativeXStream(master, null, variant, audio)
-                    mp4 != null -> NativeXStream(mp4, null, variant, audio)
-                    variant != null && audio != null -> NativeXStream(variant, audio)
-                    variant != null -> NativeXStream(variant)
-                    else -> null
-                }
+                val stream = pickNativeStream(urls)
                 if (stream == null) {
                     if (nativeWaitLogged.add(pageUrl)) {
                         AppLog.log("原生播放", "等待 X 載入影片來源 影片ID=" + mediaId + " 已捕捉=" + urls.size)
                     }
                     return@evaluateJavascript
                 }
-                nativeStreams[tab.id] = NativeEntry(pageUrl, stream, mediaId)
-                refreshNativeActions(tab, web, 400L)
-                AppLog.log("原生播放", "來源 影片ID=" + mediaId + " 候選=" + urls.size +
-                    " 依據=" + basis + (if (seen.isNotBlank() && seen != mediaId) " 畫面判斷=" + seen else ""))
-                val external = DownloadSettings.streamPlayer(context)
-                if (external != VideoPlayerApps.BUILT_IN && stream.audio == null) {
-                    // Another app plays this clip once; the tab shows X's page meanwhile.
-                    nativeHidden[tab.id] = pageUrl
-                    runCatching { VideoPlayerApps.openStream(context, stream.video, external) }
-                        .onSuccess { AppLog.log("原生播放", "交給外部播放器 " + external) }
-                        .onFailure { e ->
-                            nativeHidden.remove(tab.id)
-                            AppLog.log("原生播放", "外部播放器失敗 " + (e.message ?: ""))
-                            Toast.makeText(context, e.message ?: "外部播放器無法開啟，改用內建播放器",
-                                Toast.LENGTH_SHORT).show()
-                        }
-                }
+                publishNativeStream(tab, web, NativeEntry(pageUrl, stream, mediaId),
+                    "候選=" + urls.size + " 依據=" + basis +
+                        (if (seen.isNotBlank() && seen != mediaId) " 畫面判斷=" + seen else ""))
             }
         }
     }
@@ -3705,6 +3793,8 @@ fun MultiTabBrowser(
             ) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 if (url != null) updateUrl(url)
+                if (tab.parentTabId != null && currentXOptions.useNativePlayer)
+                    view?.evaluateJavascript(X_VIEWER_SILENCE_SCRIPT, null)
                 if (url != null && BrowserAddress.isWebUrl(url) && !isReload) {
                     BrowserStore.recordVisit(context, url, tab.title)
                 }
@@ -3716,6 +3806,8 @@ fun MultiTabBrowser(
                 if (title.isNotBlank()) tab.title = title.take(120)
                 else if (url != null) tab.title = BrowserAddress.displayName(url)
                 tab.progress = 100
+                if (tab.parentTabId != null && currentXOptions.useNativePlayer)
+                    view?.evaluateJavascript(X_VIEWER_SILENCE_SCRIPT, null)
                 if (tab.parentTabId != null && !tab.autoEnterStarted) {
                     tab.autoEnterStarted = true
                     autoEnterViewer(tab, web)
@@ -4159,7 +4251,7 @@ fun MultiTabBrowser(
      * The live DOM is authoritative after a vertical swipe. Do not use
      * videoElements.videos.firstOrNull(): it may still refer to the previous clip.
      */
-    fun downloadCurrentXVideo(onResolved: (() -> Unit)? = null) {
+    fun downloadCurrentXVideo(tries: Int = 0, onResolved: (() -> Unit)? = null) {
         val browser = currentWebView()
         if (browser == null) {
             discoveryMessage = "尚未開啟瀏覽器。"
@@ -4168,16 +4260,25 @@ fun MultiTabBrowser(
         val tabId = selected.id
         browser.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { response ->
             if (tabId != activeId || webViews[tabId] !== browser) return@evaluateJavascript
-            val activeVideo = BrowserVideoDiscovery.decode(response).videos.singleOrNull()
+            // The built-in player knows which clip it is playing: download exactly that one.
+            val playing = nativeStreams[tabId]
+                ?.takeIf { it.pageUrl == selected.url && nativeHidden[tabId] != selected.url }?.mediaId
+            val scanned = BrowserVideoDiscovery.decode(response).videos.singleOrNull()
+            if (scanned == null && !playing.isNullOrBlank() && tries < 5) {
+                // The page (it has the caption for the file name) is still loading.
+                host.postDelayed({
+                    if (tabId == activeId) downloadCurrentXVideo(tries + 1, onResolved)
+                }, 600L)
+                return@evaluateJavascript
+            }
+            val activeVideo = scanned ?: playing?.takeIf { it.isNotBlank() }
+                ?.let { VisibleVideo("", 0f, 0f, mediaId = it, postUrl = selected.url) }
             if (activeVideo == null) {
                 discoveryMessage = "目前畫面找不到影片，請播放影片後重試。"
                 return@evaluateJavascript
             }
             // If the active clip source is still a blob, the media-ID filter
             // inside offerDetectedVideo prevents mixing resources between posts.
-            // The built-in player knows which clip it is playing: download exactly that one.
-            val playing = nativeStreams[tabId]
-                ?.takeIf { it.pageUrl == selected.url && nativeHidden[tabId] != selected.url }?.mediaId
             offerDetectedVideo(
                 if (playing.isNullOrBlank()) activeVideo
                 else activeVideo.copy(
@@ -4347,9 +4448,14 @@ fun MultiTabBrowser(
             // Only four expensive WebView instances remain resident. Old tabs
             // persist URL/title and reload lazily when opened again.
             while (webViews.size > 4) {
-                val victimId = webViews.keys.firstOrNull {
-                    it != selected.id && it != selected.parentTabId
-                } ?: break
+                // Pages Back leads to go last, and the main page (its place in the list) never
+                // before the viewer tabs opened from it.
+                val spare = webViews.keys.filter { it != selected.id && it != selected.parentTabId }
+                val chain = HashSet<String>()
+                var up = selected.parentTabId
+                while (up != null && chain.add(up)) up = tabs.firstOrNull { it.id == up }?.parentTabId
+                val victimId = spare.firstOrNull { it !in chain }
+                    ?: spare.firstOrNull { it != tabs.first().id } ?: spare.firstOrNull() ?: break
                 val victim = webViews.remove(victimId) ?: break
                 (victim.parent as? ViewGroup)?.removeView(victim)
                 victim.stopLoading()
@@ -4648,12 +4754,11 @@ fun MultiTabBrowser(
                     AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
                         " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
                     // Also like + bookmark on X (only if not already on).
-                    if (nativeLiked[nativeTab.id] != true) tapNativeAction(nativeTab, "like")
-                    if (nativeBookmarked[nativeTab.id] != true) {
-                        host.postDelayed({
-                            if (nativeTab.url == entry.pageUrl) tapNativeAction(nativeTab, "bm")
-                        }, 1_300L)
-                    }
+                    tapNativeAction(nativeTab, "like", onlyTurnOn = true)
+                    host.postDelayed({
+                        if (nativeTab.url == entry.pageUrl)
+                            tapNativeAction(nativeTab, "bm", onlyTurnOn = true)
+                    }, 1_300L)
                     Toast.makeText(context, "已加入我的收藏，並在 X 按喜歡＋書籤",
                         Toast.LENGTH_SHORT).show()
                 }
@@ -4906,11 +5011,11 @@ fun MultiTabBrowser(
                 (Regex("/status/\\d+/photo/\\d+", RegexOption.IGNORE_CASE).containsMatchIn(direct) ||
                     (selected.parentTabId != null && selected.webMode &&
                         direct.contains("/mediaviewer", ignoreCase = true)))
-            val showDownloadControl = visible && (directDownload || showXDownload || photoPage)
             val pillEntry = nativeEntry?.takeIf {
                 visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
                     nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
             }
+            val showDownloadControl = visible && (directDownload || showXDownload || photoPage || pillEntry != null)
             if (visible) {
                 val landscape = viewportWidth > viewportHeight
                 MovableVideoControls(
