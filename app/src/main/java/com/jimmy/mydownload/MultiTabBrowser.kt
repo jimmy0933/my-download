@@ -288,6 +288,8 @@ private class TabViewState(record: BrowserTabRecord) {
     var resolvingUrl = ""
     /** Latest search for a new clip's stream; older ones stop. */
     var pollRun = 0
+    /** Direction of the last swipe: the clip prepared ahead is the one further that way. */
+    var swipeDir = 1
     var resolvingSince = 0L
     /**
      * Viewer tab: the page on screen is browsed as a web page (an author's profile, and the
@@ -2001,9 +2003,12 @@ private const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|ampli
     "var k=Object.keys(all);return hit||(k.length===1?k[0]:'');})"
 
 /** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
-private fun xListNeighborScript(currentId: String, dir: Int, first: Boolean): String = """
+/** [peek]: only look at what is loaded, without moving the list. [skip]: posts known to have no video. */
+private fun xListNeighborScript(
+    currentId: String, dir: Int, first: Boolean, skip: List<String> = emptyList(), peek: Boolean = false
+): String = """
 (() => {
-  const cur='__ID__',dir=__DIR__;
+  const cur='__ID__',dir=__DIR__,peek=__PEEK__,skip=new Set([__SKIP__]);
   const hasVid=a=>!!a.querySelector('video,[data-testid="videoPlayer"],[data-testid="videoComponent"],'+
     '[data-testid="playButton"],button[aria-label*="查看媒體"],button[aria-label*="View media" i]');
   const info=a=>{
@@ -2033,8 +2038,9 @@ private fun xListNeighborScript(currentId: String, dir: Int, first: Boolean): St
       });
     const items=Array.from(document.querySelectorAll('article'))
       .map(a=>({a:a,i:info(a)})).filter(x=>x.i);
-    let W=window.__mdWalk;
-    if(__FIRST__||!W||W.cur!==cur||W.dir!==dir)W=window.__mdWalk={cur:cur,dir:dir,seen:{},still:0,edge:''};
+    let W=peek?null:window.__mdWalk;
+    if(peek)W={seen:{}};
+    else if(__FIRST__||!W||W.cur!==cur||W.dir!==dir)W=window.__mdWalk={cur:cur,dir:dir,seen:{},still:0,edge:''};
     const at=items.findIndex(x=>x.i.id===cur);
     const older=(x,y)=>x.length!==y.length?x.length<y.length:x<y;
     let todo;
@@ -2050,11 +2056,12 @@ private fun xListNeighborScript(currentId: String, dir: Int, first: Boolean): St
     for(const x of todo){
       if(W.seen[x.i.id])continue;
       W.seen[x.i.id]=1;
-      if(x.i.h.toLowerCase()!==owner||!ownVid(x.a))continue;
-      try{x.a.scrollIntoView({block:'center'});}catch(_){}
+      if(x.i.h.toLowerCase()!==owner||skip.has(x.i.id)||!ownVid(x.a))continue;
+      if(!peek)try{x.a.scrollIntoView({block:'center'});}catch(_){}
       try{x.i.v=__CLIP__(x.a);}catch(_){}
       return JSON.stringify(x.i);
     }
+    if(peek)return 'none';
     const root=document.scrollingElement||document.documentElement;
     if(dir<0&&root.scrollTop<=0)return 'none';
     const edge=(items.length?items[dir>0?items.length-1:0].i.id:'')+'/'+Math.round(root.scrollTop);
@@ -2073,15 +2080,15 @@ private fun xListNeighborScript(currentId: String, dir: Int, first: Boolean): St
   if(idx<0)return 'lost';
   for(let k=idx+dir;k>=0&&k<list.length;k+=dir){
     const x=list[k];
-    if(x.i&&hasVid(x.a)){
-      try{x.a.scrollIntoView({block:'center'});}catch(_){}
+    if(x.i&&!skip.has(x.i.id)&&hasVid(x.a)){
+      if(!peek)try{x.a.scrollIntoView({block:'center'});}catch(_){}
       try{x.i.v=__CLIP__(x.a);}catch(_){}
       return JSON.stringify(x.i);
     }
   }
   // Forward past the loaded part: bring the last post into view so X loads the next page
   // (the current post stays rendered next to it). The app retries afterwards.
-  if(dir>0&&list.length){
+  if(!peek&&dir>0&&list.length){
     try{list[list.length-1].a.scrollIntoView({block:'end'});}catch(_){}
     window.scrollBy(0,innerHeight*0.6);
     return 'more';
@@ -2090,6 +2097,8 @@ private fun xListNeighborScript(currentId: String, dir: Int, first: Boolean): St
 })()
 """.trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
     .replace("__CLIP__", X_CLIP_ID_JS).replace("__FIRST__", first.toString())
+    .replace("__PEEK__", peek.toString())
+    .replace("__SKIP__", skip.joinToString(",") { "'" + it + "'" })
 
 /**
  * Viewer tabs only. The post page opened from a list shows the video inline and
@@ -3073,6 +3082,7 @@ fun MultiTabBrowser(
                 !it.contains("/hevc/", true)
         }
         val mp4 = urls.filter { BrowserVideoDiscovery.kind(it) == "mp4" }
+            .let { all -> all.filter { pixels(it) in 1..3_700_000 }.ifEmpty { all } }
             .maxByOrNull { pixels(it) }
         val avc = hls.filter { it.contains("/avc1/", true) }
         // Phones may not decode 4K smoothly: prefer up to 1080p for the variant.
@@ -3084,6 +3094,8 @@ fun MultiTabBrowser(
         val subtitled = master?.contains("/pl/s", true) == true
         return when {
             subtitled && variant != null -> NativeXStream(variant, audio, master, null)
+            subtitled && mp4 != null -> NativeXStream(mp4, null, master, null)
+            master != null && variant == null -> NativeXStream(master, null, mp4, null)
             master != null -> NativeXStream(master, null, variant, audio)
             mp4 != null -> NativeXStream(mp4, null, variant, audio)
             variant != null && audio != null -> NativeXStream(variant, audio)
@@ -3121,19 +3133,26 @@ fun MultiTabBrowser(
         if (!currentXOptions.useNativePlayer || tab.webMode ||
             !pageUrl.contains("/mediaviewer", ignoreCase = true) ||
             nativeStreams[tab.id]?.pageUrl == pageUrl) return false
-        val mediaId = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1)
-            ?.let { tab.expectedClips[it] } ?: return false
+        val postId = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1) ?: return false
+        val expected = tab.expectedClips[postId]
+        // Looked up ahead of the swipe, or played before.
+        val known = XClipLookup.get(postId)?.takeIf { expected == null || it.mediaId == expected }
+        val mediaId = known?.mediaId ?: expected ?: return false
         val parent = tabs.firstOrNull { it.id == tab.parentTabId } ?: return false
-        val urls = parent.mediaSources.filter {
+        val urls = (parent.mediaSources.filter {
             BrowserVideoDiscovery.kind(it) != null && MediaCandidateResolver.mediaId(it) == mediaId
-        }
+        } + known?.urls.orEmpty()).distinct()
         val stream = pickNativeStream(urls) ?: return false
         // A lone picture-only variant would play without sound: let the page provide the rest.
         if (stream.audio == null && stream.video.contains("/avc1/", ignoreCase = true)) return false
         // Downloads look for the clip among this tab's own sources.
         urls.forEach { if (it !in tab.mediaSources) tab.mediaSources.add(it) }
+        // Never keep the previous clip's author on this one while the page loads.
+        if (known != null && known.handle.isNotBlank() && known.avatar.isNotBlank())
+            nativeAvatar[tab.id] = known.handle to known.avatar
+        else nativeAvatar.remove(tab.id)
         publishNativeStream(tab, webViews[tab.id], NativeEntry(pageUrl, stream, mediaId),
-            "候選=" + urls.size + " 依據=清單已載入")
+            "候選=" + urls.size + " 依據=" + (if (known != null) "預先查好" else "清單已載入"))
         // The author's avatar needs the page, which is still loading.
         for (delayMs in longArrayOf(1_500L, 2_500L, 4_000L)) host.postDelayed({
             val web = webViews[tab.id]
@@ -3273,7 +3292,8 @@ fun MultiTabBrowser(
         }
         lastListStep[0] = now
         fun attempt(tries: Int) {
-          parentWeb.evaluateJavascript(xListNeighborScript(cur, dir, tries == 0)) { raw ->
+          parentWeb.evaluateJavascript(xListNeighborScript(cur, dir, tries == 0,
+              XClipLookup.postsWithoutVideo())) { raw ->
             val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
             AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + text.take(60))
             val json = runCatching { JSONObject(text) }.getOrNull()
@@ -3320,6 +3340,56 @@ fun MultiTabBrowser(
           }
         }
         attempt(0)
+    }
+
+    /**
+     * While a clip plays, find out the video of the next post in the list underneath, so a
+     * swipe starts it at once. The list is only looked at, never scrolled (Back must return
+     * to the same place); if X has not rendered the next post yet, the list is woken up
+     * briefly behind the player.
+     */
+    fun prepareNextClip(tab: TabViewState, pageUrl: String, woken: Boolean = false, hops: Int = 0) {
+        if (tab.id != activeId || tab.url != pageUrl || tab.webMode || !followsList(tab)) return
+        if (DownloadSettings.streamPlayer(context) != VideoPlayerApps.BUILT_IN) return
+        val parentId = tab.parentTabId ?: return
+        val parentWeb = webViews[parentId] ?: return
+        val cur = Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1) ?: return
+        parentWeb.evaluateJavascript(xListNeighborScript(cur, tab.swipeDir, true,
+            XClipLookup.postsWithoutVideo(), peek = true)) { raw ->
+            if (tab.id != activeId || tab.url != pageUrl) return@evaluateJavascript
+            val json = runCatching {
+                JSONObject(raw.orEmpty().trim('"').replace("\\\"", "\""))
+            }.getOrNull()
+            val id = json?.optString("id").orEmpty()
+            if (id.isNotBlank() && !XClipLookup.ready) {
+                // The clip can start before X's page has loaded (and shown how to ask).
+                if (hops < 4) host.postDelayed({ prepareNextClip(tab, pageUrl, woken, hops + 1) }, 1_500L)
+            } else if (id.isNotBlank()) {
+                XClipLookup.fetch(id, json?.optString("v").orEmpty()) {
+                    // Only pictures there: look one post further.
+                    if (hops < 4 && id in XClipLookup.postsWithoutVideo())
+                        host.post { prepareNextClip(tab, pageUrl, woken, hops + 1) }
+                }
+            } else if (!woken && raw?.contains("none") == true) {
+                if (parentWeb.parent == null) {
+                    host.addView(parentWeb, 0, FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                }
+                parentWeb.onResume()
+                val hush = "document.querySelectorAll('video').forEach(function(v){v.muted=true;try{v.pause()}catch(e){}})"
+                parentWeb.evaluateJavascript(hush, null)
+                host.postDelayed({
+                    if (webViews[parentId] === parentWeb && activeId != parentId) {
+                        parentWeb.evaluateJavascript(hush, null)
+                        // A swipe that is loading more posts right now puts it to sleep itself.
+                        if (tab.url == pageUrl &&
+                            android.os.SystemClock.elapsedRealtime() - lastListStep[0] > 2_000L)
+                            parentWeb.onPause()
+                    }
+                    prepareNextClip(tab, pageUrl, true, hops)
+                }, 1_500L)
+            }
+        }
     }
 
     /**
@@ -3472,6 +3542,9 @@ fun MultiTabBrowser(
                     }
                     return@evaluateJavascript
                 }
+                // Swiping back to it later starts at once.
+                if (useExpected || sure) Regex("/status/(\\d+)").find(pageUrl)?.groupValues?.get(1)
+                    ?.let { XClipLookup.remember(it, XClip(mediaId, urls)) }
                 publishNativeStream(tab, web, NativeEntry(pageUrl, stream, mediaId),
                     "候選=" + urls.size + " 依據=" + basis +
                         (if (seen.isNotBlank() && seen != mediaId) " 畫面判斷=" + seen else ""))
@@ -3752,6 +3825,8 @@ fun MultiTabBrowser(
                 if (request == null) return null
                 val resource = request.url.toString()
                 XActions.observe(request)
+                if (tab.parentTabId != null) Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1)
+                    ?.let { XClipLookup.observe(request, it) }
                 if (XImportCollector.active) XImportCollector.onRequest(request)
                 if (BrowserVideoDiscovery.kind(resource) != null &&
                     !AdPageFilter.blocks(resource)) {
@@ -4855,11 +4930,19 @@ fun MultiTabBrowser(
                         userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
                         modifier = Modifier.fillMaxSize(),
                         onSwipe = { dir ->
+                            nativeTab.swipeDir = dir
                             if (followsList(nativeTab)) stepListVideo(nativeTab, dir)
                             else stepXFeed(nativeTab, dir)
                             pollNativeStream(nativeTab, dir = dir)
                         }
                     )
+                    // Once this clip has started, get the next one ready.
+                    LaunchedEffect(nativeEntry.pageUrl, selected.url) {
+                        if (nativeEntry.pageUrl == nativeTab.url) {
+                            delay(1_200L)
+                            prepareNextClip(nativeTab, nativeEntry.pageUrl)
+                        }
+                    }
                 }
             }
             importStatus?.let { status ->
