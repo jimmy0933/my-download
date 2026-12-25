@@ -2,6 +2,11 @@ package com.jimmy.mydownload
 
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -35,7 +40,7 @@ object BrowserMediaRequest {
 object MediaCandidateResolver {
     data class Result(val choices: List<StreamChoice>, val failures: List<String>)
     private val client = StreamResolver.client.newBuilder()
-        .callTimeout(10, TimeUnit.SECONDS).build()
+        .callTimeout(8, TimeUnit.SECONDS).build()
 
     fun resolution(url: String): String? {
         val path = runCatching { URI(url).path.orEmpty() }.getOrDefault(url)
@@ -79,6 +84,27 @@ object MediaCandidateResolver {
         return output.toString("UTF-8")
     }
 
+    fun isConnectionProblem(e: Exception): Boolean =
+        e is java.io.InterruptedIOException || e is java.net.SocketException ||
+            e is java.net.UnknownHostException || e is javax.net.ssl.SSLException ||
+            e.javaClass.name.startsWith("okhttp3.internal.http2")
+
+    /** Directly downloadable sources, offered as they are when checking them was impossible. */
+    fun unchecked(inputs: List<StreamChoice>, title: String, referer: String): List<StreamChoice> {
+        val urls = inputs.map { it.url }.distinct()
+        return urls.mapNotNull { url ->
+            val quality = resolution(url) ?: return@mapNotNull null
+            val kind = BrowserVideoDiscovery.kind(url) ?: return@mapNotNull null
+            if (url.contains("/mp4a/", true)) return@mapNotNull null
+            val audio = if (kind == "hls")
+                urls.firstOrNull { it.contains("/mp4a/", true) && group(it) == group(url) } ?: return@mapNotNull null
+            else ""
+            StreamChoice(title, "$quality · " + kind.uppercase(), url, kind, referer,
+                "連線不穩，未先檢查 · " + group(url),
+                inputs.firstOrNull { it.url == url }?.userAgent.orEmpty(), audioUrl = audio)
+        }
+    }
+
     suspend fun inspect(inputs: List<StreamChoice>, referer: String): Result =
         withContext(Dispatchers.IO) {
             // Master playlists (the only source of the separate audio playlist and
@@ -90,12 +116,14 @@ object MediaCandidateResolver {
                 .sortedBy { if (it.contains("/avc1/") || it.contains("/mp4a/")) 1 else 0 }
                 .take(14)
             val title = StreamResolver.safeTitle(inputs.firstOrNull()?.title ?: "影片")
-            val choices = mutableListOf<StreamChoice>()
-            val failures = mutableListOf<String>()
-            for (url in urls) {
-                currentCoroutineContext().ensureActive()
-                val kind = BrowserVideoDiscovery.kind(url) ?: continue
+            val started = System.nanoTime()
+            fun elapsedMs() = (System.nanoTime() - started) / 1_000_000L
+            val unreachable = java.util.concurrent.atomic.AtomicBoolean(false)
+            class Probe(val choices: List<StreamChoice>, val failure: String? = null)
+            fun probe(url: String, retry: Boolean): Probe {
+                val kind = BrowserVideoDiscovery.kind(url) ?: return Probe(emptyList())
                 val group = group(url)
+                val choices = mutableListOf<StreamChoice>()
                 try {
                     val sourceAgent = inputs.firstOrNull { it.url == url }
                         ?.userAgent.orEmpty()
@@ -159,13 +187,36 @@ object MediaCandidateResolver {
                             }
                         }
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
                 } catch (e: Exception) {
-                    failures += "$group · " + kind.uppercase() + "：" +
-                        (e.message ?: "來源無法讀取")
+                    if (isConnectionProblem(e)) {
+                        // Possibly a dead pooled connection: once more on a new one.
+                        client.connectionPool.evictAll()
+                        if (retry && elapsedMs() < 10_000L) return probe(url, false)
+                        unreachable.set(true)
+                    }
+                    return Probe(emptyList(), "$group · " + kind.uppercase() + "：" +
+                        (e.message ?: "來源無法讀取"))
                 }
+                return Probe(choices)
             }
+            // Side by side: one slow source must not hold up the others.
+            val gate = Semaphore(5)
+            val probes = coroutineScope {
+                urls.map { url ->
+                    async {
+                        gate.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            if (elapsedMs() > 14_000L) Probe(emptyList(), "檢查逾時")
+                            else probe(url, true)
+                        }
+                    }
+                }.awaitAll()
+            }
+            val choices = probes.flatMap { it.choices }.ifEmpty {
+                // Could not be checked, but the page's player used these a moment ago.
+                if (unreachable.get()) unchecked(inputs, title, referer) else emptyList()
+            }
+            val failures = probes.mapNotNull { it.failure }
             // The same quality can show up twice: once parsed from the master playlist
             // (with its bitrate and separate audio playlist) and once as a bare media
             // playlist the player requested on its own (with neither). Keep the most

@@ -2758,6 +2758,8 @@ fun MultiTabBrowser(
     modifier: Modifier = Modifier,
     onDownload: (String) -> Unit,
     onDetectedVideos: (List<StreamChoice>) -> Unit,
+    /** Download was pressed: true = show the picker right away, false = nothing to offer. */
+    onPreparingDownload: (Boolean) -> Unit = {},
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onFavorites: () -> Unit = {},
@@ -2776,6 +2778,7 @@ fun MultiTabBrowser(
     val imageScope = rememberCoroutineScope()
     val currentDownload by rememberUpdatedState(onDownload)
     val currentDetectedVideos by rememberUpdatedState(onDetectedVideos)
+    val currentPreparingDownload by rememberUpdatedState(onPreparingDownload)
     val currentDownloads by rememberUpdatedState(onDownloads)
     val currentSettings by rememberUpdatedState(onSettings)
     val currentFavorites by rememberUpdatedState(onFavorites)
@@ -4284,7 +4287,9 @@ fun MultiTabBrowser(
         active.evaluateJavascript(BrowserVideoDiscovery.RESOURCE_SCAN_SCRIPT) { result ->
             if (checkedId != activeId) return@evaluateJavascript
             val fromPerformance = BrowserVideoDiscovery.decodeResourceList(result)
-            val discovered = (selected.mediaSources + fromPerformance)
+            val lookedUp = Regex("/status/(\\d+)").find(page)?.groupValues?.get(1)
+                ?.let { XClipLookup.get(it)?.urls }.orEmpty()
+            val discovered = (selected.mediaSources + fromPerformance + lookedUp)
                 .filter { BrowserVideoDiscovery.kind(it) != null }
                 .distinct()
             val mediaId = video?.mediaId.orEmpty()
@@ -4297,7 +4302,14 @@ fun MultiTabBrowser(
                 strictActive -> associated
                 associated.isNotEmpty() -> associated
                 else -> discovered
-            }.take(10)
+            }.sortedBy {
+                // The master playlist (all qualities + sound) is the oldest capture: never cut it.
+                when {
+                    it.contains("/mp4a/", true) -> 1
+                    it.contains("/avc1/", true) && BrowserVideoDiscovery.kind(it) == "hls" -> 2
+                    else -> 0
+                }
+            }.take(14)
             AppLog.log(
                 "偵測",
                 "strict=" + strictActive + " 影片ID=" + mediaId.ifBlank { "無" } +
@@ -4333,6 +4345,7 @@ fun MultiTabBrowser(
             return
         }
         val tabId = selected.id
+        if (tries == 0) currentPreparingDownload(true)
         browser.evaluateJavascript(BrowserVideoDiscovery.ACTIVE_VIDEO_SCAN_SCRIPT) { response ->
             if (tabId != activeId || webViews[tabId] !== browser) return@evaluateJavascript
             // The built-in player knows which clip it is playing: download exactly that one.
@@ -5213,6 +5226,9 @@ fun MultiTabBrowser(
         }
     }
 
+    LaunchedEffect(discoveryMessage) {
+        if (discoveryMessage.isNotBlank()) currentPreparingDownload(false)
+    }
     if (discoveryMessage.isNotBlank()) {
         AlertDialog(
             onDismissRequest = { discoveryMessage = "" },

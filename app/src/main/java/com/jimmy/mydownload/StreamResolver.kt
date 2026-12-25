@@ -33,6 +33,9 @@ object StreamResolver {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
+        // Notices a connection that died when the network changed (Wi-Fi <-> mobile); without
+        // it every later request kept waiting on the dead one.
+        .pingInterval(8, TimeUnit.SECONDS)
         .addNetworkInterceptor { chain ->
             // BrowserMediaRequest attaches WebView cookies for the original host
             // by hand; OkHttp keeps such headers across redirects, so drop them
