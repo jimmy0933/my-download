@@ -149,6 +149,9 @@ fun RootScreen(shared: String) {
     var playingFavorite by remember { mutableStateOf<Favorite?>(null) }
     val favoritesPlaying = playingFavorite != null
     var playingDownload by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The download watched last stays marked in the list.
+    var lastSeenDownload by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(playingDownload) { playingDownload?.let { lastSeenDownload = it } }
     val defaultUserAgent = remember {
         runCatching { android.webkit.WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
     }
@@ -298,6 +301,7 @@ fun RootScreen(shared: String) {
 
     fun playDownloaded(item: DownloadRecord) {
         if (item.status != "完成") return
+        lastSeenDownload = item.id
         if (DownloadSettings.videoPlayer(context) == VideoPlayerApps.BUILT_IN_LOCAL &&
             DownloadStore.contentUri(item) != null) {
             playingDownload = item.id
@@ -435,12 +439,15 @@ fun RootScreen(shared: String) {
                         }
                         items(downloads, key = { it.id }) { item ->
                             val running = item.status !in setOf("完成", "失敗", "已暫停", "待儲存")
+                            val seen = item.id == lastSeenDownload
                             Card(
                                 modifier = Modifier.animateItem().fillMaxWidth()
+                                    .lastSeenFrame(seen, RoundedCornerShape(12.dp))
                                     .clickable(enabled = item.status == "完成") {
                                         playDownloaded(item)
                                     },
-                                colors = CardDefaults.cardColors(containerColor = Panel),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (seen) Color(0xFF0F3350) else Panel),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Row(
@@ -450,6 +457,7 @@ fun RootScreen(shared: String) {
                                     DownloadThumb(item)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
+                                        if (seen) LastSeenBadge(Modifier.padding(bottom = 3.dp))
                                         Text(
                                             item.title, fontWeight = FontWeight.Medium,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
