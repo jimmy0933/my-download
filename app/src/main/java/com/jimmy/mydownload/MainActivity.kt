@@ -754,8 +754,7 @@ private fun DownloadThumb(item: DownloadRecord) {
                     val retriever = android.media.MediaMetadataRetriever()
                     try {
                         retriever.setDataSource(context, Uri.parse(item.uri))
-                        retriever.getFrameAtTime(1_000_000L,
-                            android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        BrightFrame.from(retriever)
                             ?.let { android.graphics.Bitmap.createScaledBitmap(
                                 it, 160, (160f * it.height / it.width).toInt()
                                     .coerceAtLeast(1), true) }
