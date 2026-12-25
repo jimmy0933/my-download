@@ -167,7 +167,6 @@ fun FavoritesScreen(
                     Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else dateFormat.format(Date(favorite.addedAt)),
                         color = Color.White, fontSize = if (columns == 1) 15.sp else 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (seen) LastSeenBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
                 IconButton(
                     onClick = {
                         FavoriteStore.remove(context, favorite.mediaId)
@@ -198,9 +197,3 @@ private val SeenBlue = Color(0xFF1D9BF0)
 internal fun Modifier.lastSeenFrame(on: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier =
     if (on) border(4.dp, SeenBlue, shape) else this
 
-@Composable
-internal fun LastSeenBadge(modifier: Modifier = Modifier) {
-    Text("上次看到", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-        modifier = modifier.background(SeenBlue, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp))
-}
