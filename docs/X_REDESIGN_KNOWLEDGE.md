@@ -523,3 +523,8 @@
 - `decideViewer`：5 秒後仍每秒再看一次（約 65 秒），認出影片就切回內建播放器；播放器容器（videoPlayer／videoComponent）也算影片，避免封面圖被當成圖片。
 - 清單點影片的按壓上限 350 → 500ms。
 - 診斷：「這是影片，改用內建播放器」。
+
+## 「上次看到」標示（v421+）
+- X 清單（喜歡／書籤／歷史／首頁／作者主頁）：`xSeenMarkScript(postId)` 給最後播放的貼文加藍色粗框、左側藍條和藍底（`article[data-md-seen]`）。X 捲動時會重建貼文，由 MutationObserver（200ms 節流）補回；單篇貼文頁不標。
+- `lastSeenPost` 由播放頁的每秒檢查與 `closeViewerTab` 更新，上下滑過的也算，標的是最後那支。圖片不算。
+- 我的收藏、下載管理：`lastSeenFrame`＋`LastSeenBadge`（「上次看到」）。播下一支前一直保留；重開 App 後清除。

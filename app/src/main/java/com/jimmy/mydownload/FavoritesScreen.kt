@@ -4,6 +4,7 @@ import android.webkit.WebSettings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,6 +91,7 @@ fun FavoritesScreen(
     ImmersiveWhile(current != null && isLandscapeScreen())
     androidx.compose.runtime.LaunchedEffect(current) {
         onPlaying(current)
+        if (current != null) FavoritesListMemory.lastId = current.mediaId
         // The last clip was removed (heart in the pill): back to the list.
         if (current == null && playing >= 0) playing = -1
     }
@@ -147,12 +149,14 @@ fun FavoritesScreen(
             }
         }
         itemsIndexed(favorites, key = { _, f -> f.mediaId }) { index, favorite ->
+            val seen = favorite.mediaId == FavoritesListMemory.lastId
             Box(
                 Modifier.animateItem().fillMaxWidth()
                     .aspectRatio(if (columns == 1) 1f else 0.75f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF16181C))
                     .clickable { playing = index }
+                    .lastSeenFrame(seen, RoundedCornerShape(10.dp))
             ) {
                 FavoriteThumb(favorite, userAgent, Modifier.fillMaxSize())
                 Box(
@@ -163,6 +167,7 @@ fun FavoritesScreen(
                     Text(if (favorite.handle.isNotBlank()) "@" + favorite.handle else dateFormat.format(Date(favorite.addedAt)),
                         color = Color.White, fontSize = if (columns == 1) 15.sp else 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (seen) LastSeenBadge(Modifier.align(Alignment.TopStart).padding(6.dp))
                 IconButton(
                     onClick = {
                         FavoriteStore.remove(context, favorite.mediaId)
@@ -183,4 +188,19 @@ fun FavoritesScreen(
 /** The clip last played from 我的收藏, so the list returns to it. */
 internal object FavoritesListMemory {
     @Volatile var lastIndex = -1
+    /** Stays marked in the list until another clip is played. */
+    var lastId by androidx.compose.runtime.mutableStateOf("")
+}
+
+private val SeenBlue = Color(0xFF1D9BF0)
+
+/** Thick blue frame around the clip watched last. */
+internal fun Modifier.lastSeenFrame(on: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier =
+    if (on) border(4.dp, SeenBlue, shape) else this
+
+@Composable
+internal fun LastSeenBadge(modifier: Modifier = Modifier) {
+    Text("上次看到", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        modifier = modifier.background(SeenBlue, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp))
 }

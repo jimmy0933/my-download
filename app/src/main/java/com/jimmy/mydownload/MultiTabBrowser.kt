@@ -1994,6 +1994,48 @@ private const val X_VIEWER_SILENCE_SCRIPT = "(function(){if(window.__mdSilence)r
     "['play','playing','volumechange'].forEach(function(n){document.addEventListener(n,f,true);});" +
     "document.querySelectorAll('video').forEach(function(v){f({target:v});});})()"
 
+/**
+ * X lists: the post watched last stands out (blue frame + tint). X drops and re-creates posts
+ * while scrolling, so the mark is put back whenever the list changes. Idempotent.
+ */
+private fun xSeenMarkScript(postId: String): String = """
+(() => {
+  const own=a=>{
+    for(const l of a.querySelectorAll('a[href*="/status/"]')){
+      const w=l.closest('[role="link"][tabindex]:not(a)');
+      if(w&&w!==a&&a.contains(w))continue;
+      const m=/^\/[^\/?#]+\/status\/(\d+)/.exec(l.getAttribute('href')||'');
+      if(m)return m[1];
+    }
+    return '';
+  };
+  let S=window.__mdSeen;
+  if(!S){
+    S=window.__mdSeen={id:'',timer:0};
+    S.apply=()=>{
+      S.timer=0;
+      if(!document.getElementById('md-seen-style')){
+        const c=document.createElement('style');c.id='md-seen-style';
+        c.textContent='article[data-md-seen]{background-color:rgba(29,155,240,.22)!important;'+
+          'box-shadow:inset 0 0 0 3px #1d9bf0,inset 9px 0 0 0 #1d9bf0!important;border-radius:10px!important}';
+        (document.head||document.documentElement).appendChild(c);
+      }
+      const list=!/\/status\/\d+/.test(location.pathname);
+      document.querySelectorAll('article').forEach(a=>{
+        const on=list&&!!S.id&&own(a)===S.id;
+        if(on!==a.hasAttribute('data-md-seen'))a.toggleAttribute('data-md-seen',on);
+      });
+    };
+    new MutationObserver(()=>{if(!S.timer)S.timer=setTimeout(S.apply,200);})
+      .observe(document.documentElement,{childList:true,subtree:true});
+  }
+  if(S.id!=='__ID__'){S.id='__ID__';S.apply();}
+})()
+""".trimIndent().replace("__ID__", postId)
+
+private fun postIdOf(url: String): String? =
+    Regex("/status/(\\d+)").find(url)?.groupValues?.get(1)
+
 /** JS: the media id of the clip shown in a post (at a point if given), "" if not certain. */
 private const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|amplify_video|tweet_video)(?:_thumb)?\\/(\\d{6,22})/;" +
     "var all={},hit='';a.querySelectorAll('video,img[src*=\"_thumb/\"],[style*=\"_thumb/\"]').forEach(function(e){" +
@@ -3127,6 +3169,9 @@ fun MultiTabBrowser(
         }
     }
 
+    /** The post whose clip was on screen last: marked in X's lists. */
+    val lastSeenPost = remember(context) { arrayOf("") }
+
     /**
      * The built-in player covers this page: a viewer tab, or the main page when X opened its
      * own viewer there (a tap our list script did not catch, the author's media grid...).
@@ -3263,7 +3308,11 @@ fun MultiTabBrowser(
         val tab = tabs.firstOrNull { it.id == activeId } ?: return false
         val parentId = tab.parentTabId ?: return false
         val parent = tabs.firstOrNull { it.id == parentId }
+        if (!tab.webMode && XMediaNavigation.isMediaViewer(tab.url))
+            postIdOf(tab.url)?.let { lastSeenPost[0] = it }
         if (parent != null) selectTab(parent)
+        if (lastSeenPost[0].isNotEmpty())
+            webViews[parentId]?.evaluateJavascript(xSeenMarkScript(lastSeenPost[0]), null)
         closeTab(tab.id)
         return true
     }
@@ -4645,6 +4694,11 @@ fun MultiTabBrowser(
                 // Dynamic X pages reuse the document while navigating posts.
                 // Reinstate CSS if React recreates its head or mobile navigation.
                 if (BrowserVideoDiscovery.isXPage(selected.url)) {
+                    if (XMediaNavigation.isMediaViewer(selected.url)) {
+                        if (nativeHere(selected)) postIdOf(selected.url)?.let { lastSeenPost[0] = it }
+                    } else if (lastSeenPost[0].isNotEmpty()) {
+                        browser.evaluateJavascript(xSeenMarkScript(lastSeenPost[0]), null)
+                    }
                     if (!heavyTick && !covered) {
                         // Cheap safety net (after rotation/fade): re-run only the
                         // already-installed Like/Bookmark visibility scan.
