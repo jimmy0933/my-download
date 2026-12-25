@@ -457,7 +457,6 @@ fun RootScreen(shared: String) {
                                     DownloadThumb(item)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
-                                        if (seen) LastSeenBadge(Modifier.padding(bottom = 3.dp))
                                         Text(
                                             item.title, fontWeight = FontWeight.Medium,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,
