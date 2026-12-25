@@ -52,13 +52,22 @@ internal object FavoriteThumbs {
         memory.get(key)?.let { return it }
         val dir = File(context.cacheDir, "fav_thumbs2").apply { mkdirs() }
         val file = File(dir, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg")
-        if (file.isFile) {
-            BitmapFactory.decodeFile(file.path)?.let { bmp ->
-                return bmp.asImageBitmap().also { memory.put(key, it) }
+        // Present: the clip has no brighter picture, do not search again.
+        val searched = File(dir, file.name + ".dark")
+        val saved = if (file.isFile) BitmapFactory.decodeFile(file.path) else null
+        if (saved != null && (searched.exists() || !BrightFrame.isBlack(saved))) {
+            return saved.asImageBitmap().also { memory.put(key, it) }
+        }
+        var bitmap = saved ?: fromPoster(posterFor(f))
+        if (bitmap == null || BrightFrame.isBlack(bitmap)) {
+            // The clip opens with a black screen, and so does X's cover: look further in.
+            val better = brighter(context, f, userAgent)
+            if (better != null) {
+                if (BrightFrame.isBlack(better)) runCatching { searched.createNewFile() }
+                bitmap = better
             }
         }
-        val bitmap = fromPoster(posterFor(f)) ?: fromVideo(f, userAgent) ?: return null
-        val scaled = scale(bitmap)
+        val scaled = scale(bitmap ?: return null)
         runCatching { file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) } }
         return scaled.asImageBitmap().also { memory.put(key, it) }
     }
@@ -72,13 +81,21 @@ internal object FavoriteThumbs {
         }.getOrNull()
     }
 
+    private fun brighter(context: Context, f: Favorite, userAgent: String): Bitmap? {
+        val frame = fromVideo(f, userAgent)
+        if (frame != null && !BrightFrame.isBlack(frame)) return frame
+        val playlist = listOfNotNull(f.video, f.fallbackVideo).firstOrNull { it.contains(".m3u8") }
+        return playlist?.let {
+            runCatching { BrightFrame.fromPlaylist(context, it, userAgent) }.getOrNull()
+        } ?: frame
+    }
+
     private fun fromVideo(f: Favorite, userAgent: String): Bitmap? {
         val source = listOfNotNull(f.video, f.fallbackVideo).firstOrNull { it.contains(".mp4") } ?: return null
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(source, if (userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to userAgent))
-            retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.frameAtTime
+            BrightFrame.from(retriever)
         } catch (_: Exception) {
             null
         } finally {
