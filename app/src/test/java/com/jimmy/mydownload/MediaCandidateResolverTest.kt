@@ -22,4 +22,17 @@ class MediaCandidateResolverTest {
         assertTrue(a.contains("影片 ID"))
         assertTrue(a != b)
     }
+
+    @Test fun uncheckedSourcesAlwaysHaveSound() {
+        val base = "https://video.twimg.com/amplify_video/1234567891234/"
+        fun choice(path: String) = StreamChoice("t", "", base + path, "hls", "https://x.com/")
+        val video = choice("pl/avc1/720x1280/a.m3u8")
+        val audio = choice("pl/mp4a/128000/b.m3u8")
+        val mp4 = choice("vid/avc1/480x852/c.mp4")
+        val offered = MediaCandidateResolver.unchecked(
+            listOf(choice("pl/master.m3u8"), video, audio, mp4), "t", "https://x.com/")
+        assertEquals(listOf(video.url, mp4.url), offered.map { it.url })
+        assertEquals(audio.url, offered.first().audioUrl)
+        assertTrue(MediaCandidateResolver.unchecked(listOf(video), "t", "").isEmpty())
+    }
 }

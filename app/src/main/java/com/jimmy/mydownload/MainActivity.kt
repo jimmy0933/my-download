@@ -198,8 +198,39 @@ fun RootScreen(shared: String) {
         }
     }
 
+    // Download pressed: the picker opens at once, its sources follow a moment later.
+    var preparing by remember { mutableStateOf(false) }
+    fun prepareDownload(start: Boolean) {
+        if (!start) {
+            if (preparing) selectedLink = null
+            preparing = false
+            return
+        }
+        val seq = ++currentRequest
+        preparing = true
+        selectedLink = "preparing"
+        resolving = true
+        resolveError = ""
+        choices = emptyList()
+        candidateSources = emptyList()
+        sourceFailures = emptyList()
+        scope.launch {
+            delay(9_000L)
+            if (preparing && currentRequest == seq) {
+                preparing = false
+                resolving = false
+                resolveError = "網頁沒有回應，請關閉後再按一次下載。"
+                AppLog.log("下載", "選單：網頁沒有回應")
+            }
+        }
+    }
+
     fun showDetectedChoices(found: List<StreamChoice>) {
         if (found.isEmpty()) return
+        val dismissed = preparing && selectedLink == null
+        preparing = false
+        if (dismissed) return
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val seq = ++currentRequest
         val pageUrl = found.first().referer
         selectedLink = pageUrl
@@ -214,6 +245,12 @@ fun RootScreen(shared: String) {
             }
             if (currentRequest == seq && selectedLink == pageUrl) {
                 resolving = false
+                AppLog.log("下載", "選單：來源=" + found.size + " 可選=" +
+                    (result.getOrNull()?.choices?.size ?: 0) + " 耗時=" +
+                    (android.os.SystemClock.elapsedRealtime() - startedAt) + "ms" +
+                    (result.getOrNull()?.failures?.take(3)?.joinToString("；", " 失敗：")
+                        ?.takeIf { it != " 失敗：" } ?: "") +
+                    (result.exceptionOrNull()?.let { " 錯誤：" + it.message } ?: ""))
                 result.onSuccess { info ->
                     choices = info.choices
                     sourceFailures = info.failures
@@ -349,6 +386,7 @@ fun RootScreen(shared: String) {
                     modifier = if (tab == 0) Modifier.fillMaxSize() else Modifier.size(0.dp),
                     onDownload = { showDownload(it) },
                     onDetectedVideos = { showDetectedChoices(it) },
+                    onPreparingDownload = { prepareDownload(it) },
                     onDownloads = { tab = 1 },
                     onSettings = { tab = 2 },
                     onFavorites = { tab = 3 },
@@ -608,11 +646,11 @@ fun RootScreen(shared: String) {
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                             } else if (choices.isEmpty()) {
                                 Text(
-                                    if (resolveError.isNotBlank()) "目前沒有可下載項目"
+                                    if (resolveError.isNotBlank()) resolveError
                                     else "沒有找到可下載項目",
                                     color = Soft, style = MaterialTheme.typography.bodyMedium
                                 )
-                                OutlinedButton(onClick = {
+                                if (selectedLink != "preparing") OutlinedButton(onClick = {
                                     if (candidateSources.isNotEmpty())
                                         showDetectedChoices(candidateSources)
                                     else selectedLink?.let { showDownload(it) }
