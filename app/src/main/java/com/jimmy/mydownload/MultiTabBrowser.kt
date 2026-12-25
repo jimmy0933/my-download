@@ -1746,7 +1746,7 @@ private val X_VIEW_IN_TAB_SCRIPT = """
   window.__mydownloadViewInTab = true;
   try{console.log('[MDVIT] 點擊攔截已安裝 path='+location.pathname);}catch(_){}
 
-  const MAX_TAP_MS=350, MAX_MOVE=14;
+  const MAX_TAP_MS=500, MAX_MOVE=14;
   let start=null, swallowClickUntil=0;
   const clipIdOf=__CLIP__;
   // An author's profile timeline counts as a list too: its clips open in the built-in
@@ -1924,7 +1924,7 @@ private const val X_VIEWER_KIND_SCRIPT = "(function(){var w=innerWidth,h=innerHe
     "function on(e){var r=e.getBoundingClientRect();return (r.width>=w*.85||r.height>=h*.85)&&" +
     "r.left<=w/2&&r.right>=w/2&&r.top<=h/2&&r.bottom>=h/2;}" +
     "function any(q){return Array.prototype.some.call(document.querySelectorAll(q),on);}" +
-    "if(any('video'))return 'video';" +
+    "if(any('video,[data-testid=\"videoPlayer\"],[data-testid=\"videoComponent\"]'))return 'video';" +
     "return any('img[src*=\"pbs.twimg.com/media/\"],[style*=\"pbs.twimg.com/media/\"]')?'photo':'';})()"
 
 /** The X viewer's scroll container: the scrollable ancestor of the most visible video. */
@@ -3128,6 +3128,14 @@ fun MultiTabBrowser(
     }
 
     /**
+     * The built-in player covers this page: a viewer tab, or the main page when X opened its
+     * own viewer there (a tap our list script did not catch, the author's media grid...).
+     */
+    fun nativeHere(tab: TabViewState): Boolean =
+        currentXOptions.useNativePlayer && !tab.webMode && (tab.parentTabId != null ||
+            (tab.id == tabs.firstOrNull()?.id && tab.url.contains("/mediaviewer", ignoreCase = true)))
+
+    /**
      * The tapped clip usually played inline in its list already, so its stream is known:
      * start it at once instead of waiting for X to load the viewer page.
      */
@@ -3141,8 +3149,8 @@ fun MultiTabBrowser(
         // Looked up ahead of the swipe, or played before.
         val known = XClipLookup.get(postId)?.takeIf { expected == null || it.mediaId == expected }
         val mediaId = known?.mediaId ?: expected ?: return false
-        val parent = tabs.firstOrNull { it.id == tab.parentTabId } ?: return false
-        val urls = (parent.mediaSources.filter {
+        val sources = (tabs.firstOrNull { it.id == tab.parentTabId } ?: tab).mediaSources.toList()
+        val urls = (sources.filter {
             BrowserVideoDiscovery.kind(it) != null && MediaCandidateResolver.mediaId(it) == mediaId
         } + known?.urls.orEmpty()).distinct()
         val stream = pickNativeStream(urls) ?: return false
@@ -3601,18 +3609,20 @@ fun MultiTabBrowser(
      * X's page stays visible.
      */
     fun decideViewer(tab: TabViewState, web: WebView, url: String, attempt: Int = 0) {
-        if (attempt > 24) {
-            // Neither found: show the page rather than a black screen.
-            if (nativeStreams[tab.id]?.pageUrl != url) tab.webMode = true
-            return
-        }
+        if (attempt > 90) return
+        // Neither found: show the page rather than a black screen, but keep looking (a slow
+        // connection used to leave X's own player on screen for good).
+        if (attempt == 25 && nativeStreams[tab.id]?.pageUrl != url) tab.webMode = true
         host.postDelayed({
             if (webViews[tab.id] !== web || tab.url != url) return@postDelayed
             web.evaluateJavascript(X_VIEWER_KIND_SCRIPT) { raw ->
                 if (webViews[tab.id] !== web || tab.url != url) return@evaluateJavascript
                 when (raw?.trim('"')) {
                     "video" -> {
+                        if (tab.webMode) AppLog.log("原生播放", "這是影片，改用內建播放器 " + url.takeLast(40))
                         tab.webMode = false
+                        if (currentXOptions.useNativePlayer)
+                            web.evaluateJavascript(X_VIEWER_SILENCE_SCRIPT, null)
                         pollNativeStream(tab, fromUrl = "")
                         return@evaluateJavascript
                     }
@@ -3623,7 +3633,7 @@ fun MultiTabBrowser(
                 }
                 decideViewer(tab, web, url, attempt + 1)
             }
-        }, 200L)
+        }, if (attempt < 25) 200L else 1_000L)
     }
 
     /** Close a login/popup tab and return to the page that opened it. */
@@ -3743,6 +3753,18 @@ fun MultiTabBrowser(
                         // known to be a video. From a profile / post: covered until known.
                         if (!XMediaNavigation.isMediaViewer(oldPage)) tab.webMode = false
                         host.post { decideViewer(tab, web, url) }
+                    }
+                } else if (currentXOptions.useNativePlayer && tab.id == tabs.firstOrNull()?.id) {
+                    // Main page: X's page stays visible until its viewer is known to show a video.
+                    if (url.contains("/mediaviewer", ignoreCase = true)) {
+                        if (wasWeb || !oldPage.contains("/mediaviewer", ignoreCase = true)) {
+                            tab.webMode = true
+                            host.post { decideViewer(tab, web, url) }
+                        }
+                    } else {
+                        tab.webMode = true
+                        nativeStreams.remove(tab.id)
+                        nativeAvatar.remove(tab.id)
                     }
                 }
                 tab.url = url
@@ -4519,7 +4541,7 @@ fun MultiTabBrowser(
             // replayed old clips. Put it back where it was.
             val restoreTab = selected
             val savedTop = restoreTab.viewerScrollTop
-            if (restoreTab.parentTabId != null && savedTop > 0 &&
+            if ((restoreTab.parentTabId != null || nativeHere(restoreTab)) && savedTop > 0 &&
                 restoreTab.url.contains("/mediaviewer", ignoreCase = true)) {
                 restoreTab.viewerRestoreUntil = System.currentTimeMillis() + 3500L
                 for (delayMs in longArrayOf(300L, 900L, 1800L)) {
@@ -4606,8 +4628,7 @@ fun MultiTabBrowser(
                 // The built-in player already covers this page and the pill's buttons are
                 // known: scan the hidden page every ~5s instead of every second, leaving
                 // the CPU to the video.
-                val covered = !heavyTick && currentXOptions.useNativePlayer &&
-                    selected.parentTabId != null && !selected.webMode &&
+                val covered = !heavyTick && nativeHere(selected) &&
                     selected.url.contains("/mediaviewer", ignoreCase = true) &&
                     nativeHidden[selected.id] != selected.url &&
                     nativeStreams[selected.id]?.pageUrl == selected.url &&
@@ -4657,7 +4678,7 @@ fun MultiTabBrowser(
                         followsList(selected)) {
                         browser.evaluateJavascript(X_LIST_SWIPE_SCRIPT, null)
                     }
-                    if (selected.parentTabId != null &&
+                    if ((selected.parentTabId != null || nativeHere(selected)) &&
                         selected.url.contains("/mediaviewer", ignoreCase = true) &&
                         System.currentTimeMillis() > selected.viewerRestoreUntil) {
                         val recordTab = selected
@@ -4668,7 +4689,7 @@ fun MultiTabBrowser(
                             }
                         }
                     }
-                    if (currentXOptions.useNativePlayer && selected.parentTabId != null && !selected.webMode &&
+                    if (nativeHere(selected) &&
                         selected.url.contains("/mediaviewer", ignoreCase = true) &&
                         nativeHidden[selected.id] != selected.url) {
                         if (nativeStreams[selected.id]?.pageUrl != selected.url) {
@@ -4854,8 +4875,7 @@ fun MultiTabBrowser(
     }
 
     // Native player turned sideways: true fullscreen (no toolbar, no system bars).
-    val nativeFull = visible && isLandscapeScreen() && xDisplayOptions.useNativePlayer &&
-        selected.parentTabId != null && nativeStreams[selected.id] != null &&
+    val nativeFull = visible && isLandscapeScreen() && nativeHere(selected) && nativeStreams[selected.id] != null &&
         nativeHidden[selected.id] != selected.url && !selected.webMode &&
         runCatching { java.net.URI(selected.url).path.orEmpty() }.getOrDefault("").let { path ->
             !(Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$").matches(path) &&
@@ -4901,7 +4921,7 @@ fun MultiTabBrowser(
                     Regex("^/[A-Za-z0-9_]{1,15}(/(media|with_replies|likes|highlights|articles))?/?$").matches(path) &&
                         !Regex("^/(home|explore|search|notifications|messages|i)(/.*)?$").matches(path)
                 }
-            if (visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile) {
+            if (visible && nativeHere(selected) && !onProfile) {
                 val nativeTab = selected
                 if (nativeHidden[selected.id] == selected.url) {
                     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -5108,7 +5128,7 @@ fun MultiTabBrowser(
                     (selected.parentTabId != null && selected.webMode &&
                         direct.contains("/mediaviewer", ignoreCase = true)))
             val pillEntry = nativeEntry?.takeIf {
-                visible && xDisplayOptions.useNativePlayer && selected.parentTabId != null && !onProfile &&
+                visible && nativeHere(selected) && !onProfile &&
                     nativeHidden[selected.id] != selected.url && it.pageUrl == selected.url
             }
             val showDownloadControl = visible && (directDownload || showXDownload || photoPage || pillEntry != null)
