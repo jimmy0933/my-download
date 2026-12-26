@@ -344,7 +344,9 @@ internal val X_DISPLAY_SCRIPT = """
       !document.querySelector('[data-testid="vss-scroll-view"],[data-testid="immersive-viewer"]')) {
     const fabNow = performance.now();
     const marked = document.querySelector('[data-mydownload-fab]');
-    if (!marked && fabNow - (window.__mydownloadFabProbeAt || 0) > 15000) {
+    const fabLast = window.__mydownloadFabProbeAt;
+    // Often while the page is still building up, rarely afterwards.
+    if (!marked && (fabLast === undefined || fabNow - fabLast > (fabNow < 20000 ? 2000 : 15000))) {
       window.__mydownloadFabProbeAt = fabNow;
     } else {
       return;

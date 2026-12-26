@@ -60,6 +60,14 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val ACTION_DOWNLOADS = "com.jimmy.mydownload.OPEN_DOWNLOADS"
         private const val EXTRA_PLAY = "play"
+        private const val ACTION_LINK = "com.jimmy.mydownload.OPEN_LINK"
+        private const val EXTRA_LINK = "link"
+
+        /** Opens a shared link on the screen that is already open. */
+        fun linkIntent(context: android.content.Context, link: String): Intent =
+            Intent(context, MainActivity::class.java).setAction(ACTION_LINK).putExtra(EXTRA_LINK, link)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         /** For notifications: opens 下載管理, and plays the finished download [playId] if given. */
         fun downloadsIntent(context: android.content.Context, playId: Long = 0L): android.app.PendingIntent =
@@ -77,33 +85,31 @@ class MainActivity : ComponentActivity() {
     /** Set by a tapped notification: 0 = the list, else the download to play; null = nothing. */
     private var notificationTap by mutableStateOf<Long?>(null)
 
-    private fun readNotificationTap(intent: Intent?) {
-        if (intent?.action == ACTION_DOWNLOADS &&
-            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
-        ) notificationTap = intent.getLongExtra(EXTRA_PLAY, 0L)
+    /** A link shared into the app that is still to be opened. */
+    private var sharedLink by mutableStateOf<String?>(null)
+
+    /** Only new requests: not when Android reopens the screen from Recents. */
+    private fun readRequest(intent: Intent?) {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        if (intent.action == ACTION_DOWNLOADS) notificationTap = intent.getLongExtra(EXTRA_PLAY, 0L)
+        if (intent.action == ACTION_LINK)
+            sharedLink = BrowserAddress.sharedUrl(intent.getStringExtra(EXTRA_LINK).orEmpty())
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        readNotificationTap(intent)
+        readRequest(intent)
     }
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
         DownloadStore.pauseInterrupted(this)
-        // Only a new share: not when Android re-creates the screen or reopens it from Recents.
-        val shared = if (savedInstanceState == null && intent?.action == Intent.ACTION_SEND &&
-            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-            BrowserAddress.sharedUrl(text).orEmpty().also {
-                if (it.isEmpty()) android.widget.Toast.makeText(this,
-                    "分享的內容裡沒有網址", android.widget.Toast.LENGTH_LONG).show()
-            }
-        } else ""
-        if (savedInstanceState == null) readNotificationTap(intent)
-        setContent { RootScreen(shared, notificationTap) { notificationTap = null } }
+        if (savedInstanceState == null) readRequest(intent)
+        setContent {
+            RootScreen(sharedLink, { sharedLink = null }, notificationTap) { notificationTap = null }
+        }
     }
 }
 
@@ -211,18 +217,19 @@ private fun deleteVideo(context: android.content.Context, item: DownloadRecord):
     File(context.filesDir, "temp_downloads/" + item.id + ".part").delete()
     File(context.filesDir, "temp_downloads/" + item.id + ".mp4").delete()
     File(context.filesDir, "temp_downloads/" + item.id + ".audio.part").delete()
+    File(context.filesDir, "temp_downloads/" + item.id + ".audio.part.pos").delete()
     return true
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit) {
+fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Long?, onTapHandled: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var tab by rememberSaveable { mutableIntStateOf(
-        if (shared.isNotBlank() && BrowserAddress.xPostPath(shared) == null) 1 else 0) }
+        if (shared != null && BrowserAddress.xPostPath(shared) == null) 1 else 0) }
     var playingFavorite by remember { mutableStateOf<Favorite?>(null) }
     val favoritesPlaying = playingFavorite != null
     var playingDownload by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -238,7 +245,8 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
         mutableIntStateOf(DownloadSettings.floatingButtonOpacityPercent(context))
     }
     // A shared X post needs X's own page (its plain HTML holds no video): open it in the browser.
-    var browserOpenRequest by remember { mutableStateOf(BrowserAddress.xPostPath(shared)) }
+    var browserOpenRequest by remember { mutableStateOf(shared?.let(BrowserAddress::xPostPath)) }
+    val openedWith = remember { arrayOf(shared) }
     var browserImportRequest by remember { mutableStateOf<String?>(null) }
 
     var selectedLink by remember { mutableStateOf<String?>(null) }
@@ -412,8 +420,20 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
     }
 
     // A link shared into the app is parsed straight away (the paste box is gone).
-    LaunchedEffect(Unit) {
-        if (shared.isNotBlank() && BrowserAddress.xPostPath(shared) == null) showDownload(shared)
+    LaunchedEffect(shared) {
+        val link = shared ?: return@LaunchedEffect
+        // The app was opened with this link: the browser has the request already.
+        val first = openedWith[0] == link
+        openedWith[0] = null
+        val post = BrowserAddress.xPostPath(link)
+        playingDownload = null
+        if (post == null) { tab = 1; showDownload(link) }
+        else {
+            selectedLink = null
+            tab = 0
+            if (!first) browserOpenRequest = post
+        }
+        onSharedHandled()
     }
 
     // Opening the download manager drops finished entries whose video file was deleted

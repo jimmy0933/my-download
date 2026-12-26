@@ -75,9 +75,18 @@ object AppLog {
     private val longNumber = Regex("(?<![\\d.])\\d{10,}(?!\\d|us|ms)")
     private val pathId = Regex("(/(?:status(?:es)?|videos?|(?:ext_tw|amplify|tweet|tv)_video(?:_thumb)?)/)[A-Za-z0-9_-]+", RegexOption.IGNORE_CASE)
     private val namedId = Regex("(影片 ?ID(?: …|=)|畫面判斷=|目前=)\\d+")
+    // Authors: the account part of X addresses, @names, and the field used in list results.
+    private val pathHandle = Regex("(^|[\\s=\"'（>|]|(?:x|twitter)\\.com)/" +
+        "(?!(?:home|explore|search|notifications|messages|i|settings|compose|login|logout|tos|privacy|hashtag|intent|graphql|" +
+        "data|storage|sdcard|proc|system|apex|vendor|product|mnt|[a-z_]+_video(?:_thumb)?)(?![A-Za-z0-9_]))" +
+        "[A-Za-z0-9_]{1,15}(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+    private val postHandle = Regex("(?<![A-Za-z0-9_])(?!i/)[A-Za-z0-9_]{1,15}(?=/status(?:es)?(?:/|$))", RegexOption.IGNORE_CASE)
+    private val atHandle = Regex("(?<![A-Za-z0-9_.@/])@(?!\\d+(?![A-Za-z0-9_]))[A-Za-z0-9_]{1,15}(?![A-Za-z0-9_])")
+    private val handleField = Regex("(\"h\":\")[^\"]*")
+    private val openedProfile = Regex("(開作者主頁 )[A-Za-z0-9_]+")
     private val titleField = Regex("標題=[^\\n]*")
 
-    /** File names, titles, post IDs and video IDs never appear in the log. */
+    /** File names, titles, authors, post IDs and video IDs never appear in the log. */
     internal fun maskNames(text: String): String = text
         .replace(titleField, "標題=***")
         .replace(pathName) { it.groupValues[1] + "***." + it.groupValues[2] }
@@ -85,6 +94,11 @@ object AppLog {
         .replace(pathId) { it.groupValues[1] + "***" }
         .replace(namedId) { it.groupValues[1] + "***" }
         .replace(longNumber, "***")
+        .replace(pathHandle) { it.groupValues[1] + "/***" }
+        .replace(postHandle, "***")
+        .replace(atHandle, "@***")
+        .replace(handleField) { it.groupValues[1] + "***" }
+        .replace(openedProfile) { it.groupValues[1] + "***" }
 
     /** Part of a longer text: an ID cut in half at either end is dropped too. */
     internal fun excerpt(text: String): String = maskNames(text.trim { it.isDigit() })

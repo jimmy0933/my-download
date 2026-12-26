@@ -188,7 +188,7 @@ class DownloadService : Service() {
                 if (DownloadStore.get(this@DownloadService, id) == null) {
                     // Deleted from the list while this was still writing.
                     restartAfterStop.remove(id)
-                    listOf(".part", ".mp4", ".audio.part").forEach {
+                    listOf(".part", ".mp4", ".audio.part", ".audio.part.pos").forEach {
                         File(tempFile(id).parentFile, id.toString() + it).delete()
                     }
                 }
@@ -744,16 +744,25 @@ class DownloadService : Service() {
         return File(dir, id.toString() + ".audio.part")
     }
 
-    /** Downloads the separate HLS audio playlist (small) into [target], from scratch. */
+    /** Downloads the separate HLS audio playlist (small) into [target], continuing a paused one. */
     private suspend fun downloadAudio(item: DownloadRecord, playlist: String, target: File) {
         progress(item, "下載音訊", 93)
         val text = StreamResolver.fetchText(playlist, item.referer, item.userAgent)
         val audio = parseSegments(text, playlist, item.referer, item.userAgent)
-        target.delete()
-        for ((index, address) in audio.list.withIndex()) {
+        val position = File(target.path + ".pos")
+        val key = AudioResume.key(audio.list)
+        val (have, bytes) = AudioResume.from(
+            runCatching { position.readText() }.getOrDefault(""), key, audio.list.size, target.length())
+        if (have > 0) {
+            java.io.RandomAccessFile(target, "rw").use { it.setLength(bytes) }
+            AppLog.log("下載", "音訊從第 " + (have + 1) + " / " + audio.list.size + " 段繼續")
+        } else target.delete()
+        for (index in have until audio.list.size) {
             coroutineContext.ensureActive()
-            appendSegment(item, address, target, "音訊片段 " + (index + 1), "下載音訊")
+            appendSegment(item, audio.list[index], target, "音訊片段 " + (index + 1), "下載音訊")
+            position.writeText(AudioResume.note(key, index + 1, target.length()))
         }
+        position.delete()
         if (target.length() <= 0L) throw IOException("音訊下載內容是空的")
     }
 
@@ -894,7 +903,7 @@ class DownloadService : Service() {
         progress(item, "正在儲存影片", 98)
         val uri = saveVideo(item, file, ext, mime)
         if (DownloadStore.get(this, item.id) == null) {
-            runCatching { deleteSavedVideo(Uri.parse(uri)) }
+            if (runCatching { deleteSavedVideo(Uri.parse(uri)) }.getOrDefault(false)) PendingSaves.done(this, uri)
             throw CancellationException("已刪除")
         }
         DownloadStore.patch(this, item.id) {
@@ -902,6 +911,7 @@ class DownloadService : Service() {
                 error = note, bytes = file.length(), checkpoint = 0,
                 readyToFinalize = false, savedExtension = ext)
         }
+        PendingSaves.done(this, uri) // before the source is deleted
         file.delete()
         notifyDone(item)
     }
@@ -929,13 +939,15 @@ class DownloadService : Service() {
             } catch (e: IllegalArgumentException) {
                 throw IOException("儲存的資料夾位置已失效，請在設定重新選擇", e)
             }
+            PendingSaves.add(this, uri.toString())
             try {
                 contentResolver.openOutputStream(uri, "w")?.use { target ->
                     copyVideoWithProgress(item, file, target, repairing)
                 } ?: throw IOException("Android 無法開啟所選資料夾的檔案")
                 return uri.toString()
             } catch (e: Exception) {
-                runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+                if (runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false))
+                    PendingSaves.done(this, uri.toString())
                 if (e is CancellationException) throw e
                 if (e is SecurityException) {
                     throw IOException("自訂資料夾寫入權限已失效，請到設定重新授權", e)
@@ -949,6 +961,7 @@ class DownloadService : Service() {
             put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/MyDownload")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }) ?: throw IOException("無法建立影片檔")
+        PendingSaves.add(this, uri.toString())
         try {
             contentResolver.openOutputStream(uri)?.use { target ->
                 copyVideoWithProgress(item, file, target, repairing)
@@ -958,7 +971,8 @@ class DownloadService : Service() {
             }, null, null)
             return uri.toString()
         } catch (e: Exception) {
-            contentResolver.delete(uri, null, null)
+            if (runCatching { contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false))
+                PendingSaves.done(this, uri.toString())
             throw e
         }
     }
@@ -1096,7 +1110,7 @@ class DownloadService : Service() {
             try {
                 verifySavedMp4(savedUri, mp4.length())
             } catch (e: Exception) {
-                runCatching { deleteSavedVideo(savedUri) }
+                if (runCatching { deleteSavedVideo(savedUri) }.getOrDefault(false)) PendingSaves.done(this, newUri)
                 throw IOException("修復檔儲存驗證失敗，舊影片已保留：" + (e.message ?: "無法讀取"), e)
             }
             // No pause from here on: the new file is complete and must get its entry.
@@ -1112,9 +1126,10 @@ class DownloadService : Service() {
             }
             if (DownloadStore.get(this, item.id)?.uri != newUri) {
                 // The entry was deleted meanwhile: nothing would ever point to the new file.
-                runCatching { deleteSavedVideo(savedUri) }
+                if (runCatching { deleteSavedVideo(savedUri) }.getOrDefault(false)) PendingSaves.done(this, newUri)
                 throw IOException("無法更新修復紀錄，舊影片保留")
             }
+            PendingSaves.done(this, newUri) // before the old video is deleted
 
             // The new MP4 is verified and is now the active record. Only now
             // delete the old SAF/MediaStore file; failure is visible and retryable.

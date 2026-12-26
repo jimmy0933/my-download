@@ -97,6 +97,10 @@ internal const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|ampl
     "if(!hit&&x!=null&&r.width>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom)hit=m[1];});" +
     "var k=Object.keys(all);return hit||(k.length===1?k[0]:'');})"
 
+/** After a search that found nothing: the list back to where the current post is. */
+internal const val X_LIST_RETURN_JS =
+    "(function(){var p=window.__mdPos;if(p)window.scrollTo(0,p.top);})()"
+
 /** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
 /** [peek]: only look at what is loaded, without moving the list. [skip]: posts known to have no video. */
 internal fun xListNeighborScript(
@@ -121,10 +125,11 @@ internal fun xListNeighborScript(
     }
     return null;
   };
-  // An author's page: only this author's own videos (no reposts, ads, pictures or quoted
-  // clips). There may be many posts without a video in between, and X removes posts that are
-  // far off screen, so remember what was already looked at while loading further.
-  const profileStep=owner=>{
+  // There may be many posts without a video in between, and X removes posts that are far off
+  // screen (the current one too), so remember what was already looked at while loading further.
+  // [owner]: an author's page, only this author's own videos (no reposts, ads, pictures or
+  // quoted clips); '' for Bookmarks / Likes.
+  const step=owner=>{
     const ownVid=a=>Array.from(a.querySelectorAll('video,[data-testid="videoPlayer"],'+
       '[data-testid="videoComponent"],[data-testid="playButton"],img[src*="_thumb/"],[style*="_thumb/"],'+
       '[aria-label="播放"],[aria-label="Play" i]')).some(v=>{
@@ -138,6 +143,16 @@ internal fun xListNeighborScript(
     else if(__FIRST__||!W||W.cur!==cur||W.dir!==dir)W=window.__mdWalk={cur:cur,dir:dir,seen:{},still:0,edge:''};
     const at=items.findIndex(x=>x.i.id===cur);
     const older=(x,y)=>x.length!==y.length?x.length<y.length:x<y;
+    const root=document.scrollingElement||document.documentElement;
+    // Where the current post is: a search that finds nothing goes back there.
+    const known=window.__mdPos&&window.__mdPos.id===cur?window.__mdPos:null;
+    if(!peek&&at>=0&&(__FIRST__||!known))window.__mdPos={id:cur,top:root.scrollTop};
+    if(!owner&&at<0&&(peek||!Object.keys(W.seen).length)){
+      // The list has no time order: without the current post, first return to its place.
+      if(peek||!known||!__FIRST__)return 'lost';
+      window.scrollTo(0,known.top);
+      return 'more';
+    }
     let todo;
     if(at>=0){
       todo=dir>0?items.slice(at+1):items.slice(0,at).reverse();
@@ -151,17 +166,19 @@ internal fun xListNeighborScript(
     for(const x of todo){
       if(W.seen[x.i.id])continue;
       W.seen[x.i.id]=1;
-      if(x.i.h.toLowerCase()!==owner||skip.has(x.i.id)||!ownVid(x.a))continue;
-      if(!peek)try{x.a.scrollIntoView({block:'center'});}catch(_){}
+      if(skip.has(x.i.id)||(owner?x.i.h.toLowerCase()!==owner||!ownVid(x.a):!hasVid(x.a)))continue;
+      if(!peek){
+        try{x.a.scrollIntoView({block:'center'});}catch(_){}
+        window.__mdPos={id:x.i.id,top:root.scrollTop};
+      }
       try{x.i.v=__CLIP__(x.a);}catch(_){}
       return JSON.stringify(x.i);
     }
     if(peek)return 'none';
-    const root=document.scrollingElement||document.documentElement;
     if(dir<0&&root.scrollTop<=0)return 'none';
     const edge=(items.length?items[dir>0?items.length-1:0].i.id:'')+'/'+Math.round(root.scrollTop);
     W.still=edge===W.edge?W.still+1:0;W.edge=edge;
-    if(W.still>=5)return 'none';
+    if(W.still>=(owner?5:8))return 'none';
     if(items.length){
       try{items[dir>0?items.length-1:0].a.scrollIntoView({block:dir>0?'end':'start'});}catch(_){}
     }
@@ -169,26 +186,8 @@ internal fun xListNeighborScript(
     return 'more';
   };
   const own=(/^\/([A-Za-z0-9_]{1,15})(?:\/(?:media|with_replies|highlights))?\/?$/.exec(location.pathname)||[])[1];
-  if(own&&!/^(?:home|explore|search|notifications|messages|i|settings)$/i.test(own))return profileStep(own.toLowerCase());
-  const list=Array.from(document.querySelectorAll('article')).map(a=>({a:a,i:info(a)}));
-  const idx=list.findIndex(x=>x.i&&x.i.id===cur);
-  if(idx<0)return 'lost';
-  for(let k=idx+dir;k>=0&&k<list.length;k+=dir){
-    const x=list[k];
-    if(x.i&&!skip.has(x.i.id)&&hasVid(x.a)){
-      if(!peek)try{x.a.scrollIntoView({block:'center'});}catch(_){}
-      try{x.i.v=__CLIP__(x.a);}catch(_){}
-      return JSON.stringify(x.i);
-    }
-  }
-  // Forward past the loaded part: bring the last post into view so X loads the next page
-  // (the current post stays rendered next to it). The app retries afterwards.
-  if(!peek&&dir>0&&list.length){
-    try{list[list.length-1].a.scrollIntoView({block:'end'});}catch(_){}
-    window.scrollBy(0,innerHeight*0.6);
-    return 'more';
-  }
-  return 'none';
+  if(own&&!/^(?:home|explore|search|notifications|messages|i|settings)$/i.test(own))return step(own.toLowerCase());
+  return step('');
 })()
 """.trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
     .replace("__CLIP__", X_CLIP_ID_JS).replace("__FIRST__", first.toString())

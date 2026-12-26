@@ -92,6 +92,22 @@ class LogIdMaskTest {
         assertEquals("\",\"v\":\"", AppLog.excerpt("123456\",\"v\":\"18712"))
     }
 
+    @Test fun hidesAuthors() {
+        for (line in listOf(
+            "點擊攔截已安裝 path=/Some_One1", "{\"path\":\"/Some_One1/media\"}", "開作者主頁 Some_One1",
+            "現在=https://x.com/Some_One1 Y=0", "e.com/Some_One1/status/123", "略過 /Some_One1/status/12 | /Some_One1/status/13",
+            "擋下連結點擊 /Some_One1", "開始從 X 匯入（背景） /Some_One1/likes", "貼文 @Some_One1 回覆",
+            "結果={\"id\":\"1\",\"h\":\"Some_One1\"}"
+        )) {
+            val masked = AppLog.maskNames(line)
+            assertFalse(masked, masked.contains("Some_One1"))
+            assertEquals(masked, AppLog.maskNames(masked))
+        }
+        for (line in listOf("path=/home", "/i/bookmarks", "https://x.com/i/status/***", "12 / 30 個",
+            "錯誤 @123 java.lang.Object@1a2b", "/data/user/0/app"))
+            assertEquals(line, AppLog.maskNames(line))
+    }
+
     @Test fun keepsMeasurements() {
         val line = "時間基準 10000000000us 軌道=2 480x852 長度=123456ms 任務=12345"
         assertEquals(line, AppLog.maskNames(line))
@@ -169,6 +185,32 @@ class DownloadHistoryTest {
         assertTrue(DownloadStore.isLeftover("12.repair-source.ts", ids))
         assertTrue(DownloadStore.isLeftover("13.part", ids))
         assertFalse(DownloadStore.isLeftover("notes.txt", ids))
+    }
+}
+
+class CutOffSaveTest {
+    private fun record(uri: String, old: String = "") = DownloadRecord(
+        id = 1, title = "t", url = "u", referer = "r", kind = "hls", label = "l", uri = uri, originalUri = old)
+
+    @Test fun videosInTheHistoryAreNeverCutOff() {
+        val noted = setOf("content://a", "content://b", "content://c")
+        assertEquals(setOf("content://c"),
+            PendingSaves.cutOff(noted, listOf(record("content://a", "content://b"), record(""))))
+    }
+}
+
+class AudioResumeTest {
+    private val parts = listOf("https://v/1.m4s?t=1", "https://v/2.m4s?t=1", "https://v/3.m4s?t=1")
+
+    @Test fun continuesOnlyTheSameSound() {
+        val key = AudioResume.key(parts)
+        val note = AudioResume.note(key, 2, 500L)
+        assertEquals(key, AudioResume.key(parts.map { it.replace("t=1", "t=2") }))
+        assertEquals(2 to 500L, AudioResume.from(note, key, 3, 620L))
+        assertEquals(0 to 0L, AudioResume.from(note, key, 3, 499L))
+        assertEquals(0 to 0L, AudioResume.from(note, AudioResume.key(parts.take(2)), 2, 620L))
+        assertEquals(0 to 0L, AudioResume.from("", key, 3, 620L))
+        assertEquals(0 to 0L, AudioResume.from("$key 2", key, 3, 620L))
     }
 }
 

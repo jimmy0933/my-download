@@ -214,6 +214,7 @@ object DownloadStore {
         val checked = records.map(::afterInterruption)
         if (checked != records) write(context, checked)
         if (incomplete) return@synchronized
+        PendingSaves.cleanUp(context, records)
         val ids = records.mapTo(HashSet()) { it.id }
         val leftovers = java.io.File(context.filesDir, "temp_downloads").listFiles().orEmpty()
             .filter { it.isFile && isLeftover(it.name, ids) }

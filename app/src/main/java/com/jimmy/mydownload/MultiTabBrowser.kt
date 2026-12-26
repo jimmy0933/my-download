@@ -66,6 +66,12 @@ private const val PAGE_PAUSE_SCRIPT = "(function(){var l=[];document.querySelect
 private const val PAGE_RESUME_SCRIPT = "(function(){var l=window.__mdPaused||[];window.__mdPaused=[];l.forEach(function(v){" +
     "if(v.isConnected&&v.muted){var p=v.play();if(p&&p.catch)p.catch(function(){});}});})()"
 
+/** True when the page still shows the very same post as before going to [path]. */
+private fun xNavStuckScript(path: String) =
+    "(function(){var n=window.__mdNav;window.__mdNav=null;" +
+        "return !!n&&n.p==='" + path + "'&&location.pathname===n.p&&n.l.isConnected&&" +
+        "n.l.getAttribute('href')===n.h&&n.l.getClientRects().length>0;})()"
+
 private class TabViewState(record: BrowserTabRecord) {
     val id: String = record.id
     var url by mutableStateOf(record.url)
@@ -669,7 +675,7 @@ fun MultiTabBrowser(
             val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
             AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + AppLog.maskNames(text).take(60))
             val json = runCatching { JSONObject(text) }.getOrNull()
-            if (json == null && text == "more" && tries < (if (ofAuthor) 25 else 12)) {
+            if (json == null && text == "more" && tries < 25) {
                 // The paused, detached list tab cannot load more posts. Attach it (behind the
                 // viewer, out of sight), let X fetch the next page, and try again.
                 if (parentWeb.parent == null) {
@@ -680,20 +686,26 @@ fun MultiTabBrowser(
                 parentWeb.evaluateJavascript(
                     "document.querySelectorAll('video').forEach(function(v){v.muted=true;try{v.pause()}catch(e){}})", null)
                 if (tries == 0) Toast.makeText(context,
-                    if (ofAuthor) "尋找這位作者的下一支影片…" else "載入更多清單內容…", Toast.LENGTH_SHORT).show()
+                    if (ofAuthor) "尋找這位作者的其他影片…" else "尋找清單中的其他影片…", Toast.LENGTH_SHORT).show()
                 lastListStep[0] = android.os.SystemClock.elapsedRealtime()
                 host.postDelayed({
                     if (webViews[tab.id] === viewerWeb && tabs.any { it.id == tab.id }) attempt(tries + 1)
+                    // Closed while searching: the list goes back to where it was.
+                    else if (webViews[parent.id] === parentWeb) parentWeb.evaluateJavascript(X_LIST_RETURN_JS, null)
                 }, 900L)
                 return@evaluateJavascript
             }
             if (json == null) {
-                if (tries > 0 && activeId != parent.id) parentWeb.onPause()
+                if (tries > 0 && activeId != parent.id) {
+                    parentWeb.evaluateJavascript(X_LIST_RETURN_JS, null)
+                    parentWeb.onPause()
+                }
                 Toast.makeText(
                     context,
                     if (ofAuthor && text != "lost")
                         (if (dir > 0) "這位作者沒有更多影片了" else "已是這位作者的第一支影片")
-                    else if (text == "none" || text == "more") (if (dir > 0) "已是清單最後一則" else "已是清單第一則")
+                    else if (text == "more") "附近沒有找到其他影片"
+                    else if (text == "none") (if (dir > 0) "已是清單最後一則" else "已是清單第一則")
                     else "找不到清單中的位置",
                     Toast.LENGTH_SHORT
                 ).show()
@@ -1578,7 +1590,11 @@ fun MultiTabBrowser(
         }
         val js = "(function(){var p='" + path + "';" +
             "var a=document.querySelector('a[href=\"'+p+'\"]');" +
-            "if(a){a.click();return 'click';}" +
+            "window.__mdNav=null;if(a){a.click();return 'click';}" +
+            // What is on screen now: still there later means X did not follow.
+            "var c=document.querySelector('[data-testid=\"primaryColumn\"]')||document.querySelector('main');" +
+            "var l=c&&c.querySelector('a[href*=\"/status/\"]');" +
+            "if(l&&location.pathname!==p)window.__mdNav={p:p,l:l,h:l.getAttribute('href')};" +
             "history.pushState({},'',p);" +
             "window.dispatchEvent(new PopStateEvent('popstate',{state:{}}));" +
             "return 'push';})()"
@@ -1592,6 +1608,16 @@ fun MultiTabBrowser(
                 }
             }
         }, 1500L)
+        // The address changes even when X ignores the request: look at the page itself.
+        web.postDelayed({
+            if (currentWebView() !== web) return@postDelayed
+            web.evaluateJavascript(xNavStuckScript(path)) { raw ->
+                if (raw == "true" && currentWebView() === web) {
+                    AppLog.log("網頁", "X 沒有換頁，改用重新載入")
+                    navigate("https://x.com" + path)
+                }
+            }
+        }, 4000L)
     }
 
     /**
@@ -2329,7 +2355,7 @@ fun MultiTabBrowser(
                             val handle = nativeAvatar[nativeTab.id]?.first
                             val web = webViews[nativeTab.id]
                             if (handle != null && web != null) {
-                                AppLog.log("原生播放", "開作者主頁 " + handle)
+                                AppLog.log("原生播放", "開作者主頁")
                                 web.evaluateJavascript(
                                     "(function(h){var a=Array.prototype.slice.call(document.querySelectorAll('a[href]'))" +
                                         ".find(function(e){return (e.getAttribute('href')||'').toLowerCase()==='/'+h.toLowerCase();});" +
