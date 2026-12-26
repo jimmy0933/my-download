@@ -22,8 +22,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -39,8 +37,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -194,10 +190,8 @@ fun MultiTabBrowser(
     // Bumped when the active page's renderer died, so the page is created again.
     var webRevision by remember { mutableIntStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val bookmarks = remember { BrowserStore.bookmarks(context) }
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
-    var scanResults by remember { mutableStateOf(VideoPositions()) }
     var viewportWidth by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var videoElements by remember { mutableStateOf(VisibleVideos()) }
@@ -299,7 +293,6 @@ fun MultiTabBrowser(
             captureScroll(oldWeb, oldTab)
         }
         activeId = tab.id
-        scanResults = VideoPositions()
         videoElements = VisibleVideos()
         saveSession()
     }
@@ -373,7 +366,7 @@ fun MultiTabBrowser(
         nativeHidden.remove(id)
         tabs.removeAt(index)
         if (tabs.isEmpty()) {
-            addTab()
+            addTab(BrowserAddress.DEFAULT_SITE)
         } else if (activeId == id) {
             selectTab(tabs[(index - 1).coerceIn(0, tabs.lastIndex)])
         } else saveSession()
@@ -1150,7 +1143,6 @@ fun MultiTabBrowser(
                     xImmersiveViewerOpen = false
                     // An X gallery swipe changes the URL but not the WebView/DOM.
                     // Keep the current media rendered until the next scan completes.
-                    scanResults = VideoPositions()
                     videoElements = VisibleVideos()
                 }
                 // X uses in-page navigation and may reuse a cached player
@@ -1211,8 +1203,7 @@ fun MultiTabBrowser(
                     return true
                 }
                 if (blockAds && AdPageFilter.blocks(url)) return true
-                // Unlike the previous AV01-only browser, allow all regular web
-                // navigation, including x.com and OAuth redirects, in this tab.
+                // Regular web navigation, including OAuth redirects, stays in this tab.
                 return !BrowserAddress.isWebUrl(url) && url != BrowserAddress.BLANK_TAB
             }
 
@@ -1424,10 +1415,7 @@ fun MultiTabBrowser(
         web.setOnLongClickListener {
             val hit = web.hitTestResult
             val target = hit?.extra.orEmpty()
-            if (Av01BrowserLinks.isVideoLink(target)) {
-                currentDownload(target)
-                true
-            } else if (hit?.type == WebView.HitTestResult.IMAGE_TYPE && XImageSaver.isPostImage(target)) {
+            if (hit?.type == WebView.HitTestResult.IMAGE_TYPE && XImageSaver.isPostImage(target)) {
                 confirmSaveImage(target)
                 true
             } else if (hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
@@ -1522,7 +1510,6 @@ fun MultiTabBrowser(
         }
         captureScroll(web, selected)
         val fromUrl = selected.url
-        val fromY = web.scrollY
         val list = web.copyBackForwardList()
         // Swiping between videos in X's viewer pushes one history entry per clip, so a
         // single Back landed on the previous clip instead of the list (the log showed
@@ -1568,7 +1555,6 @@ fun MultiTabBrowser(
         selected.title = if (url == BrowserAddress.BLANK_TAB) "新分頁"
         else BrowserAddress.displayName(url)
         selected.scrollY = 0
-        scanResults = VideoPositions()
         videoElements = VisibleVideos()
         saveSession()
         val browser = currentWebView()
@@ -2000,8 +1986,6 @@ fun MultiTabBrowser(
         var tick = 0
         var lastLayoutDiag = ""
         var lastLayoutDiagAt = 0L
-        var lastCornerDiag = ""
-        var lastCornerDiagAt = 0L
         var fillWasOn = false
         var infoUrl = ""
         var infoBurst = 0
@@ -2021,12 +2005,6 @@ fun MultiTabBrowser(
                     nativeHidden[selected.id] != selected.url &&
                     nativeStreams[selected.id]?.pageUrl == selected.url &&
                     xImmersiveViewerOpen && videoElements.videos.isNotEmpty()
-                if (Av01BrowserLinks.isSiteLink(selected.url) &&
-                    !Av01BrowserLinks.isVideoLink(selected.url)) {
-                    browser.evaluateJavascript(AV01_TILE_SCAN) { result ->
-                        if (activeId == checkedId) scanResults = decodeVideoPositions(result)
-                    }
-                } else scanResults = VideoPositions()
                 if (!BrowserVideoDiscovery.isXPage(selected.url)) {
                     xImmersiveViewerOpen = false
                 }
@@ -2149,7 +2127,6 @@ fun MultiTabBrowser(
                 }
                 if (heavyTick) captureScroll(browser, selected)
             } else {
-                scanResults = VideoPositions()
                 videoElements = VisibleVideos()
             }
             delay(950L)
@@ -2398,83 +2375,6 @@ fun MultiTabBrowser(
                     }) { Text("停止並儲存") }
                 }
             }
-            if (selected.url == BrowserAddress.BLANK_TAB) {
-                Column(
-                    Modifier.fillMaxSize().background(BrowserNavy)
-                        .verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text("開啟網站", style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold)
-                    Text("從常用網站開始，或在上方輸入網址與搜尋文字。",
-                        color = Color(0xFF8B98A5))
-                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Button(onClick = { navigate("https://x.com/") }) { Text("X") }
-                        Button(onClick = { navigate(BrowserAddress.DEFAULT_SITE) }) { Text("AV01") }
-                        OutlinedButton(onClick = { navigate("https://www.google.com/") }) {
-                            Text("Google")
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("我的書籤", style = MaterialTheme.typography.titleMedium)
-                        // Opens X's own bookmarks timeline (needs the user to be
-                        // logged in to X in this browser).
-                        OutlinedButton(onClick = { navigate("https://x.com/i/bookmarks") }) {
-                            Icon(Icons.Default.Bookmark, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("X 收藏")
-                        }
-                    }
-                    bookmarks.take(12).forEach { bookmark ->
-                        Card(
-                            onClick = { navigate(bookmark.url) },
-                            colors = CardDefaults.cardColors(containerColor = BrowserPanel)
-                        ) {
-                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                Text(bookmark.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(bookmark.url, color = Color(0xFF8B98A5),
-                                    maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-            }
-            // Existing AV01 direct video badges remain intact, but there is no
-            // injection into site DOM and all other websites are untouched.
-            if (visible && Av01BrowserLinks.isSiteLink(selected.url) &&
-                !Av01BrowserLinks.isVideoLink(selected.url) && viewportWidth > 0
-            ) {
-                val scale = viewportWidth.toFloat() / scanResults.width
-                val width = with(density) { 36.dp.roundToPx() }
-                val height = with(density) { 34.dp.roundToPx() }
-                val margin = with(density) { 4.dp.roundToPx() }
-                scanResults.tiles.forEach { tile ->
-                    val x = (tile.right * scale - width - margin).roundToInt()
-                        .coerceIn(0, (viewportWidth - width).coerceAtLeast(0))
-                    val y = (tile.top * scale + margin).roundToInt()
-                    if (y >= 0 && y + height < viewportHeight) {
-                        Box(
-                            Modifier.offset { IntOffset(x, y) }
-                                .size(width = 36.dp, height = 34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xEA1D9BF0))
-                                .alpha(downloadButtonOpacityPercent.coerceIn(10, 100) / 100f)
-                                .clickable { currentDownload(tile.url) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.Download,
-                                contentDescription = "下載影片",
-                                tint = BrowserNavy, modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-                }
-            }
             // Native download badges beside each visible HTML5 video. These
             // don't modify the site's DOM or intercept taps outside the badge.
             if (visible && viewportWidth > 0 && videoElements.viewportWidth > 0f &&
@@ -2508,14 +2408,13 @@ fun MultiTabBrowser(
                 }
             }
             // A single movable shortcut is shown for an opened X media
-            // viewer/post, AV01 detail page or directly opened media URL.
+            // viewer/post or directly opened media URL.
             // Do not draw downloads over the X home/profile/search feed.
             val direct = selected.url
-            val directDownload = Av01BrowserLinks.isVideoLink(direct) ||
-                (BrowserAddress.isWebUrl(direct) &&
-                    direct.substringBefore('?').let {
-                        it.endsWith(".mp4", true) || it.endsWith(".m3u8", true)
-                    })
+            val directDownload = BrowserAddress.isWebUrl(direct) &&
+                direct.substringBefore('?').let {
+                    it.endsWith(".mp4", true) || it.endsWith(".m3u8", true)
+                }
             // Do not infer video-viewer state from URL or fullscreen flags.
             // Those can persist while X shows a normal multi-post list.
             val showXDownload = BrowserVideoDiscovery.isXPage(direct) &&

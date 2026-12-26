@@ -4,7 +4,7 @@ import java.net.URI
 
 /** URL parsing shared by the browser UI and local unit tests. */
 object BrowserAddress {
-    const val DEFAULT_SITE = "https://www.av01.media/"
+    const val DEFAULT_SITE = "https://x.com/home"
     const val BLANK_TAB = "about:blank"
 
     fun isWebUrl(url: String): Boolean = runCatching {

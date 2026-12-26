@@ -136,7 +136,7 @@
 | `XPlayerPageScripts.kt` | 注入腳本：X 影片頁的縮放、全螢幕、橫向、雙擊快轉、播放頁判斷。 |
 | `XViewerTabScripts.kt` | 注入腳本：內建播放器底下的播放分頁、版面診斷。 |
 | `XListScripts.kt` | 注入腳本：清單滑動、「上次看到」、上下一則影片。 |
-| `VideoControls.kt`、`Av01BrowserLinks.kt` | 浮動膠囊；AV01 縮圖掃描。 |
+| `VideoControls.kt` | 浮動膠囊。 |
 | `XVideoProgress.kt` | 自訂進度條、藏原生拖曳條的 CSS、單點叫出進度條的邏輯（含點影片下方 140px）。 |
 | `DownloadService.kt` | 前景服務、HLS 下載 / 合併（`MediaExtractor`/`MediaMuxer`）、空間檢查。 |
 | `StreamResolver.kt`, `MediaCandidateResolver.kt`, `BrowserVideoDiscovery.kt` | 影片來源偵測、品質清單與大小預估、主影片 ID 對應。 |

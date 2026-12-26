@@ -8,11 +8,11 @@ import java.io.IOException
 
 class DownloadTest {
     @Test fun av01VideoUrlsAreRestrictedToExpectedHosts() {
-        assertTrue(Av01BrowserLinks.isVideoLink(
+        assertTrue(Av01Resolver.supports(
             "https://www.av01.media/tw/video/223716/sone-853-ltx"
         ))
-        assertEquals(false, Av01BrowserLinks.isVideoLink("https://example.net/video/223716"))
-        assertEquals(false, Av01BrowserLinks.isVideoLink(
+        assertEquals(false, Av01Resolver.supports("https://example.net/video/223716"))
+        assertEquals(false, Av01Resolver.supports(
             "https://av01.media.fake.example/video/223716"
         ))
     }

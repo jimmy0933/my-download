@@ -10,9 +10,7 @@ package com.jimmy.mydownload
 internal fun xVideoProgressScript(options: XDisplayOptions): String {
     val settings = "{hideNative:" + options.hideNativeXVideoProgress +
         ",showCustom:" + options.showCustomXVideoProgress +
-        // The "author shortcut" switch was removed (the player overlay is handled by
-        // X_MEDIAVIEWER_INFO_SCRIPT); the native-title hiding follows the custom bar.
-        ",hideAuthor:false" +
+        // The native-title hiding follows the custom bar.
         ",hideNativeTitle:" + options.showCustomXVideoProgress +
         ",autoHideSeconds:" + options.customXProgressAutoHideSeconds.coerceIn(0, 30) + "}"
     return X_OPTIONAL_VIDEO_PROGRESS_SCRIPT
@@ -27,14 +25,14 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
   const settings = __SETTINGS__;
   // Fully opt-in: with both switches off, leave X's DOM and playback
   // rendering unchanged. Previously saved overlay settings are not reused.
-  if (!settings.hideNative && !settings.showCustom && !settings.hideAuthor &&
+  if (!settings.hideNative && !settings.showCustom &&
       !settings.hideNativeTitle && !window.__mydownloadOptionalXSeek)
     return 'untouched-native';
   const state = window.__mydownloadOptionalXSeek ||
     (window.__mydownloadOptionalXSeek = {
       root:null,zone:null,line:null,fill:null,video:null,seekVideo:null,
       playButton:null,pauseButton:null,elapsedNode:null,durationNode:null,
-      seeking:false,pointerId:null,oldTracks:new Set(),authorLinks:new Set(),
+      seeking:false,pointerId:null,oldTracks:new Set(),
       lastFraction:-1,observer:null,refresh:null,busy:false,
       boundVideo:null,boundListener:null,settings:null,
       nativeToggle:null,nativeToggleMarks:new Set(),
@@ -46,7 +44,6 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
     });
 
   state.settings=settings;
-  state.authorLinks=state.authorLinks||new Set();
   // v2 adds the route-wide /mediaviewer rule; drop the stale v1 stylesheet.
   const mediaviewerRoute=()=>
     /\/status\/\d+\/mediaviewer\/?$/i.test(location.pathname);
@@ -109,8 +106,6 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
         opacity:0 !important;
         pointer-events:none !important;
       }
-      html[data-mydownload-hide-x-author="1"]
-      [data-mydownload-x-author-shortcut="1"],
       html[data-mydownload-hide-x-native-toggle="1"]
       [data-mydownload-x-native-toggle="1"] {
         opacity:0 !important;
@@ -861,63 +856,6 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
     document.documentElement.setAttribute('data-mydownload-hide-x-native-toggle','1');
   };
 
-  // Hide only the profile shortcut link in X's active video viewer.
-  // A valid X profile URL has one path segment (@handle), unlike status links.
-  // Geometry limits removal to a small clickable target near the custom bar.
-  const clearAuthor=()=>{
-    for(const el of state.authorLinks){
-      if(el.isConnected)el.removeAttribute('data-mydownload-x-author-shortcut');
-    }
-    state.authorLinks.clear();
-    document.documentElement.removeAttribute('data-mydownload-hide-x-author');
-  };
-  const markAuthor=video=>{
-    if(!video||!settings.hideAuthor)return;
-    const viewer=video.closest(
-      '[data-testid="vss-scroll-view"],[data-testid="immersive-viewer"],' +
-      '#layers [role="dialog"]');
-    const layers=document.getElementById('layers');
-    // X's author/footer is often a sibling of the active video, not a
-    // descendant of its player. Restrict by media viewer + screen location.
-    if(!viewer && !layers)return;
-    for(const el of state.authorLinks){
-      if(!el.isConnected)state.authorLinks.delete(el);
-    }
-    const bottom=innerWidth>innerHeight?52:60;
-    const barTop=innerHeight-bottom-56;
-    const minY=Math.max(innerHeight*.47,barTop-160);
-    const maxY=Math.min(innerHeight-10,barTop+105);
-    const candidates=document.querySelectorAll(
-      'a[href],[data-testid="User-Name"],[data-testid="UserName"],' +
-      '[data-testid="User-Names"],[data-testid^="UserAvatar-Container"]'
-    );
-    for(const candidate of candidates){
-      if(candidate.closest('#mydownload-optional-x-progress'))continue;
-      if(candidate.querySelector('video'))continue;
-      if(viewer && !viewer.contains(candidate) &&
-         !(layers?.contains(candidate)))continue;
-      const r=candidate.getBoundingClientRect();
-      if(r.width<8||r.width>innerWidth-8||r.height<8||r.height>90||
-         r.left<0||r.left>innerWidth*.63||
-         r.top<minY||r.top>maxY||r.bottom>innerHeight+5)continue;
-      let isProfile=false;
-      if(candidate.matches('a[href]')){
-        let target;
-        try{target=new URL(candidate.getAttribute('href'),location.href);}
-        catch(_){continue;}
-        if(target.hostname!==location.hostname)continue;
-        if(!/^\/[A-Za-z0-9_]{1,15}\/?$/.test(target.pathname))continue;
-        const handle=target.pathname.slice(1).replace(/\/$/,'').toLowerCase();
-        isProfile=!/^(home|explore|search|notifications|messages|compose|settings|i|grok|login)$/.test(handle);
-      }else{
-        isProfile=true; // Exact X User-Name/avatar testids only.
-      }
-      if(!isProfile)continue;
-      candidate.setAttribute('data-mydownload-x-author-shortcut','1');
-      state.authorLinks.add(candidate);
-    }
-  };
-
   // Markers and observer are active only while the user enables the option.
   // Set the root flag immediately, even before loadedmetadata, so X's next
   // seekbar is hidden by the persistent CSS on its very first paint.
@@ -931,12 +869,7 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
     clearNative();
     document.documentElement.removeAttribute('data-mydownload-timeline-pref');
   }
-  if(settings.hideAuthor){
-    document.documentElement.setAttribute('data-mydownload-hide-x-author','1');
-  } else {
-    clearAuthor();
-  }
-  if(!settings.hideNative&&!settings.hideAuthor&&!settings.showCustom &&
+  if(!settings.hideNative&&!settings.showCustom &&
       !settings.hideNativeTitle){
     state.observer?.disconnect();
     state.observer=null;
@@ -955,9 +888,7 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
       // marked from a previously opened viewer.
       if (!video) {
         if (settings.hideNative) clearNative();
-        clearAuthor();
       } else if (settings.hideNative) hideNativeTracks(video);
-      if (settings.hideAuthor && video) markAuthor(video);
       const videoChanged=state.overlayVideo!==video;
       if(videoChanged){
         // Keep the gradient fix across clip changes: clearing it here made the
@@ -1012,11 +943,10 @@ private val X_OPTIONAL_VIDEO_PROGRESS_SCRIPT = """
   // A MutationObserver runs at the DOM microtask checkpoint, before paint,
   // unlike the browser's existing 950ms refresh. Observe only structural
   // changes, and never touch the video or controls container.
-  if ((settings.hideNative || settings.hideAuthor || settings.showCustom ||
+  if ((settings.hideNative || settings.showCustom ||
        settings.hideNativeTitle) && !state.observer) {
     state.observer=new MutationObserver(mutations=>{
-      if (!(state.settings?.hideNative || state.settings?.hideAuthor ||
-            state.settings?.showCustom || state.settings?.hideNativeTitle) ||
+      if (!(state.settings?.hideNative || state.settings?.showCustom || state.settings?.hideNativeTitle) ||
           !mutations.some(m=>m.addedNodes.length||m.removedNodes.length))return;
       // Leading + trailing throttle: the first change is handled at once (so a
       // new card is cleaned before paint), but the burst of DOM changes during a

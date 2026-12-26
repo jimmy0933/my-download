@@ -247,27 +247,6 @@ internal val X_VIEWER_PROBE_SCRIPT = """
 })()
 """.trimIndent()
 
-/** Describes what sits in the bottom-right corner of X pages (the compose button). */
-internal val X_CORNER_DIAG_SCRIPT = """
-(() => {
-  const out=[];
-  for(const [dx,dy] of [[45,100],[40,130],[60,90]]){
-    const chain=[];
-    for(let el=document.elementFromPoint(innerWidth-dx,innerHeight-dy);
-        el&&el!==document.body&&chain.length<6;el=el.parentElement){
-      const r=el.getBoundingClientRect();
-      chain.push([el.tagName,(el.getAttribute('data-testid')||'').slice(0,24),
-        (el.getAttribute('aria-label')||'').slice(0,12),
-        getComputedStyle(el).position,Math.round(r.width)+'x'+Math.round(r.height),
-        el.getAttribute('data-mydownload-fab')||'']);
-    }
-    out.push(chain);
-  }
-  return JSON.stringify({path:location.pathname.slice(0,40),iw:innerWidth,ih:innerHeight,
-    fab:document.querySelectorAll('[data-mydownload-fab]').length,c:out});
-})()
-""".trimIndent()
-
 /**
  * X's player page overlays the author name, handle, caption and "show more" on the
  * video. Keep only the avatar (and the buttons): hide every other text in the lower part

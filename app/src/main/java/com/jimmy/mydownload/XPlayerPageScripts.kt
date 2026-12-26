@@ -300,72 +300,10 @@ internal val X_LANDSCAPE_CAROUSEL_SCRIPT = """
     return 'not-x';
 
   const state=window.__mydownloadLandscapeCarousel ||
-    (window.__mydownloadLandscapeCarousel={});
+    (window.__mydownloadLandscapeCarousel={track:null,scroll:null,height:0});
   const trackAttr='data-mydownload-landscape-track';
   const scrollAttr='data-mydownload-landscape-scroll';
   const styleId='mydownload-landscape-track-css';
-
-  // The rotation-only implementation removed the original full-height
-  // carousel snap. Its replacement required 2 visible media cards, while X
-  // often virtualizes to just one. That is why the next post can remain
-  // partially above the current video after a landscape swipe.
-  if(state.repairVersion!==2){
-    for(const id of ['mydownload-landscape-fit-css',
-      'mydownload-landscape-track-css'])document.getElementById(id)?.remove();
-    state.fitTrack?.removeAttribute('data-mydownload-landscape-fit');
-    document.querySelectorAll('[data-mydownload-landscape-fit],'+
-      '[data-mydownload-landscape-track],'+
-      '[data-mydownload-landscape-scroll]').forEach(el=>{
-        el.removeAttribute('data-mydownload-landscape-fit');
-        el.removeAttribute('data-mydownload-landscape-track');
-        el.removeAttribute('data-mydownload-landscape-scroll');
-      });
-    for(const timer of state.restoreTimers||[])clearTimeout(timer);
-    clearTimeout(state.rotationTimer);
-    state.track=null;
-    state.scroll=null;
-    state.height=0;
-    state.repairVersion=2;
-  }
-  // Remove pre-native-carousel experimental styles and scroll handlers.
-  if(!window.__mydownloadNativeCarouselCleaned){
-    const old=window.__mydownloadImmersiveFit;
-    if(old){
-      old.active=false;
-      old.gesture=null;
-      old.restoreToken=(old.restoreToken||0)+1;
-      clearTimeout(old.timer);
-      clearTimeout(old.playbackTimer);
-      clearTimeout(old.healthTimer);
-      old.scrollObserver?.disconnect?.();
-      if(old.prepareRaf)cancelAnimationFrame(old.prepareRaf);
-      if(old.settleRaf)cancelAnimationFrame(old.settleRaf);
-      if(old.boundScroller){
-        old.boundScroller.removeEventListener('scroll',old.scrollHandler);
-        old.boundScroller.removeEventListener('scrollend',old.scrollEndHandler);
-        old.boundScroller=null;
-      }
-      old.handleResize=()=>{};
-      old.onScroll=()=>{};
-      old.onScrollEnd=()=>{};
-      old.healthCheck=()=>{};
-      old.prepareSlides=()=>{};
-      old.attachScroller=()=>{};
-      old.nativeStart=()=>{};
-      old.nativeFinish=()=>{};
-      old.nativeCancel=()=>{};
-    }
-    document.getElementById('mydownload-immersive-layout-repair')?.remove();
-    document.getElementById('mydownload-fullscreen-card-size')?.remove();
-    document.querySelectorAll('[data-mydownload-immersive-slide],'+
-      '[data-mydownload-fullscreen-card],'+
-      '[data-mydownload-fullscreen-scroll]').forEach(el=>{
-      el.removeAttribute('data-mydownload-immersive-slide');
-      el.removeAttribute('data-mydownload-fullscreen-card');
-      el.removeAttribute('data-mydownload-fullscreen-scroll');
-    });
-    window.__mydownloadNativeCarouselCleaned=true;
-  }
 
   const landscape=()=>innerWidth>innerHeight*1.12;
   const clear=()=>{

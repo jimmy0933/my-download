@@ -25,19 +25,6 @@ internal object XMediaNavigation {
         uri.host?.lowercase() in xHosts && profilePath.matches(path) && !notProfile.matches(path)
     }.getOrDefault(false)
 
-    private fun postKey(url: String): String? = runCatching {
-        val uri = URI(url)
-        if (uri.scheme?.lowercase() != "https" || uri.host?.lowercase() !in xHosts)
-            return@runCatching null
-        mediaPath.matchEntire(uri.path.orEmpty())?.groupValues?.get(1)?.lowercase()
-    }.getOrNull()
-
-    fun samePostViewer(before: String, after: String): Boolean {
-        if (before == after) return false
-        val key = postKey(before) ?: return false
-        return key == postKey(after)
-    }
-
     fun isMediaViewer(url: String): Boolean = runCatching {
         val uri = URI(url)
         uri.scheme?.lowercase() == "https" && uri.host?.lowercase() in xHosts &&

@@ -6,19 +6,14 @@ import org.json.JSONObject
 import java.util.UUID
 
 data class BrowserTabRecord(val id: String, val url: String, val title: String)
-data class BrowserBookmark(
-    val url: String, val title: String, val createdAt: Long,
-    val category: String = "一般"
-)
 data class BrowserSession(val tabs: List<BrowserTabRecord>, val activeId: String)
 
-/** Persists only HTTP(S) pages and user's saved data; no cookies or passwords are copied. */
+/** Persists only the open HTTP(S) pages; no cookies or passwords are copied. */
 object BrowserStore {
     const val MAX_TABS = 12
     private const val PREF = "browser_store_v1"
     private const val TABS = "tabs"
     private const val ACTIVE = "active_tab"
-    private const val BOOKMARKS = "bookmarks"
     private const val HISTORY = "history"
 
     fun newTab(url: String = BrowserAddress.BLANK_TAB, title: String = "新分頁") =
@@ -47,7 +42,7 @@ object BrowserStore {
             }
         }.distinctBy { it.id }
         if (tabs.isEmpty()) {
-            val first = newTab(BrowserAddress.DEFAULT_SITE, "AV01")
+            val first = newTab(BrowserAddress.DEFAULT_SITE, "X")
             return BrowserSession(listOf(first), first.id)
         }
         val active = prefs(context).getString(ACTIVE, "").orEmpty()
@@ -71,22 +66,5 @@ object BrowserStore {
             .putString(TABS, array.toString())
             .putString(ACTIVE, activeId)
             .apply()
-    }
-
-    @Synchronized
-    fun bookmarks(context: Context): List<BrowserBookmark> {
-        val array = readArray(context, BOOKMARKS)
-        return buildList {
-            for (i in 0 until array.length()) {
-                val value = array.optJSONObject(i) ?: continue
-                val url = value.optString("url")
-                if (BrowserAddress.isWebUrl(url)) add(
-                    BrowserBookmark(url, value.optString("title").ifBlank {
-                        BrowserAddress.displayName(url)
-                    }, value.optLong("date"),
-                    value.optString("category", "一般"))
-                )
-            }
-        }.distinctBy { it.url }
     }
 }

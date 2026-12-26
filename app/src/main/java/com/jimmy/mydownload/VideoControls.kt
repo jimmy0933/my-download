@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 internal val BrowserNavy = Color(0xFF000000)
-internal val BrowserPanel = Color(0xFF16181C)
 internal val BrowserGreen = Color(0xFF1D9BF0)
 
 /**

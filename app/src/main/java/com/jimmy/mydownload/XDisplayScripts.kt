@@ -6,7 +6,7 @@ internal val X_DISPLAY_SCRIPT = """
 (() => {
   // Only restyle X/Twitter. No network hooks or changes to post/media handlers.
   if (!/^(?:www\.)?(?:x\.com|twitter\.com)$/.test(location.hostname)) return;
-  const flags = [__FLAGS__];
+  const hide = __HIDE__;
   const selectors = [
     '[data-testid="SideNav_NewTweet_Button"]',
     '[data-testid="FloatingActionButton"]',
@@ -31,19 +31,19 @@ internal val X_DISPLAY_SCRIPT = """
   // X's /mediaviewer action buttons carry only an aria-label (no data-testid), so
   // the testid rules above/below never hid them there. Same switches, by label.
   const mv = 'html[data-mydownload-actions-route="1"] ';
-  if (flags[0]) selectors.push(
+  if (hide.reply) selectors.push(
     mv + ':is(button,[role="button"],a)[aria-label*="回覆"]',
     mv + ':is(button,[role="button"],a)[aria-label*="Repl" i]');
-  if (flags[1]) selectors.push(
+  if (hide.repost) selectors.push(
     mv + ':is(button,[role="button"],a)[aria-label*="轉貼"]',
     mv + ':is(button,[role="button"],a)[aria-label*="轉發"]',
     mv + ':is(button,[role="button"],a)[aria-label*="轉推"]',
     mv + ':is(button,[role="button"],a)[aria-label*="Repost" i]',
     mv + ':is(button,[role="button"],a)[aria-label*="Retweet" i]');
-  if (flags[3] || flags[17]) selectors.push(
+  if (hide.share || hide.viewerShare) selectors.push(
     mv + ':is(button,[role="button"],a)[aria-label*="分享"]',
     mv + ':is(button,[role="button"],a)[aria-label*="Share" i]');
-  if (flags[2] || flags[16]) selectors.push(
+  if (hide.views || hide.viewerViews) selectors.push(
     mv + ':is(button,[role="button"],a)[aria-label*="觀看"]',
     mv + ':is(button,[role="button"],a)[aria-label*="View" i]');
   // X's newer mobile web dropped data-testid on the feed's action buttons too (only an
@@ -52,17 +52,17 @@ internal val X_DISPLAY_SCRIPT = """
   const act = ':is(button,[role="button"],a):not([data-testid^="tweetButton"])' +
     ':not([aria-label*="喜歡"]):not([aria-label*="Like" i]):not([aria-label*="書籤"])' +
     ':not([aria-label*="Bookmark" i])';
-  if (flags[0]) selectors.push(
+  if (hide.reply) selectors.push(
     act + '[aria-label*="回覆"]:not([aria-label="回覆"][type="submit"])',
     act + '[aria-label*="Repl" i]');
-  if (flags[1]) selectors.push(
+  if (hide.repost) selectors.push(
     act + '[aria-label*="轉貼"]', act + '[aria-label*="轉發"]', act + '[aria-label*="轉推"]',
     act + '[aria-label*="Repost" i]', act + '[aria-label*="Retweet" i]');
-  if (flags[2]) selectors.push(
+  if (hide.views) selectors.push(
     act + '[aria-label*="次觀看"]', act + '[aria-label*="觀看次數"]',
     act + '[aria-label*="查看貼文分析"]', act + '[aria-label*="post analytics" i]',
     act + '[aria-label*=" views" i]', 'a[href*="/status/"][href$="/analytics"]');
-  if (flags[3]) selectors.push(
+  if (hide.share) selectors.push(
     act + '[aria-label="分享貼文"]', act + '[aria-label="分享"]',
     act + '[aria-label="Share post" i]', act + '[aria-label="Share" i]');
   // Diagnostic (once per page): what the first feed post's action buttons look like.
@@ -80,9 +80,9 @@ internal val X_DISPLAY_SCRIPT = """
       console.log('[MDVIT] 貼文按鈕 ' + location.pathname + ' ' + out.join(' | '));
     }
   }
-  if (flags[0]) selectors.push('[data-testid="reply"]');
-  if (flags[1]) selectors.push('[data-testid="retweet"]', '[data-testid="unretweet"]');
-  if (flags[2]) selectors.push(
+  if (hide.reply) selectors.push('[data-testid="reply"]');
+  if (hide.repost) selectors.push('[data-testid="retweet"]', '[data-testid="unretweet"]');
+  if (hide.views) selectors.push(
     '[data-testid="tweet"] [data-testid="impressions"]',
     '[data-testid="tweet"] [data-testid="analyticsButton"]',
     '[data-testid="tweet"] [data-testid="analytics"]',
@@ -91,68 +91,12 @@ internal val X_DISPLAY_SCRIPT = """
     // contain Like and Bookmark in the same compact action group.
     '[data-testid="tweet"] a[href$="/analytics"]'
   );
-  if (flags[3]) selectors.push(
-    '[data-testid="share"]:not(:has([data-testid="like"],' +
-    '[data-testid="unlike"],[data-testid*="bookmark" i]))'
-  );
-  if (flags[4]) selectors.push(
-    // A generic BottomBar can also be X's immersive video action toolbar.
-    // Only hide actual HOME/notifications navigation, never Like/Bookmark.
-    '#layers nav:has(a[href="/home"]):has(a[href^="/notifications"])',
-    '[data-testid="BottomBar"]:has(a[href="/home"],' +
-      'a[data-testid="AppTabBar_Home_Link"])',
-    'nav[aria-label="Bottom navigation"]:has(a[href="/home"])'
-  );
-  // Limit caption/title filtering to a media viewer dialog, never the feed.
-  // CSS survives React's in-place gallery swipes without rebuilding the WebView.
-  const mediaDialog = '#layers [role="dialog"]:has([data-testid="swipe-to-dismiss"],[data-testid="tweetPhoto"],[data-testid="videoPlayer"],video)';
-  if (flags[5]) selectors.push(
-    mediaDialog + ' [data-testid="tweetText"]'
-  );
-  if (flags[6]) selectors.push(
-    mediaDialog + ' h1',
-    mediaDialog + ' h2',
-    mediaDialog + ' [role="heading"]'
-  );
-  // Mobile X uses AppTabBar anchors. Restrict these selectors to mobile
-  // navigation containers so post links and the desktop side menu remain.
-  const mobileBar = ':is([data-testid="BottomBar"],[data-testid="BottomNav"],' +
-    '[data-testid="AppTabBar"],nav[aria-label="Bottom navigation"],' +
-    'nav[aria-label="Bottom Navigation"],nav:has([data-testid^="AppTabBar_"]))';
-  const mobileButtons = [];
-  const hideInMobileBar = (enabled, matches) => {
-    if (enabled) matches.forEach(match => mobileButtons.push(mobileBar + ' ' + match));
-  };
-  hideInMobileBar(flags[7], [
-    'a[data-testid="AppTabBar_Home_Link"]', 'a[href="/home"]'
-  ]);
-  hideInMobileBar(flags[8], [
-    'a[data-testid="AppTabBar_Explore_Link"]', 'a[href="/explore"]', 'a[href^="/search"]'
-  ]);
-  hideInMobileBar(flags[9], [
-    'a[data-testid="AppTabBar_Grok_Link"]', 'a[href^="/i/grok"]', 'a[href^="/grok"]'
-  ]);
-  hideInMobileBar(flags[10], [
-    'a[data-testid="AppTabBar_DirectMessage_Link"]',
-    'a[data-testid="AppTabBar_Chat_Link"]',
-    'a[href^="/messages"]', 'a[href^="/i/chat"]', 'a[href^="/i/dm"]'
-  ]);
-  hideInMobileBar(flags[11], [
-    'a[data-testid="AppTabBar_Notifications_Link"]', 'a[href^="/notifications"]'
-  ]);
-  hideInMobileBar(flags[12], [
-    '[data-testid="share"]', 'button[aria-label="Share"]',
-    'button[aria-label="分享"]'
-  ]);
-  // Photo/video viewer share controls can appear outside AppTabBar.
-  if (flags[12]) selectors.push(
-    '#layers [role="dialog"]:has([data-testid="tweetPhoto"],video) ' +
+  if (hide.share) selectors.push(
     '[data-testid="share"]:not(:has([data-testid="like"],' +
     '[data-testid="unlike"],[data-testid*="bookmark" i]))'
   );
   // X's portrait / immersive video viewer often has neither a dialog nor
-  // a native role=slider seekbar. Scope CSS to the active media viewer, rather
-  // than requiring both markers (the old rule failed on these layouts).
+  // a native role=slider seekbar, so either marker counts as a viewer.
   const videoNodes = Array.from(document.querySelectorAll('video'));
   const visibleVideos = videoNodes.filter(node => {
     const r = node.getBoundingClientRect();
@@ -182,41 +126,6 @@ internal val X_DISPLAY_SCRIPT = """
     (mediaRoute && seekbarVisible) ||
     (window.__mydownloadVideoFullscreen?.enabled && seekbarVisible)
   );
-  document.documentElement.dataset.mydownloadXSeek =
-    playingViewer ? '1' : '0';
-
-  const scopeAttr = 'data-mydownload-video-details-root';
-  document.querySelectorAll('[' + scopeAttr + '="1"]').forEach(el =>
-    el.removeAttribute(scopeAttr));
-  const markScope = el => {
-    if (el && el.nodeType === 1) el.setAttribute(scopeAttr,'1');
-  };
-  if (playingViewer) {
-    markScope(immersiveRoot);
-    markScope(modalRoot);
-    if (!immersiveRoot && !modalRoot) {
-      // For X's full-page media route, find the smallest parent containing
-      // both the visible player and its post details.
-      const activeVideo = visibleVideos.sort((a,b) => {
-        const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();
-        return br.width*br.height-ar.width*ar.height;
-      })[0];
-      let container=activeVideo;
-      for (let depth=0;container && depth<14;depth++) {
-        if (container===document.body || container===document.documentElement)
-          break;
-        const caption=container.querySelector?.(
-          '[data-testid="tweetText"],[data-testid="videoDescription"],' +
-          '[data-testid^="immersive-tweet-ui-content-container"]'
-        );
-        if (caption) { markScope(container); break; }
-        container=container.parentElement;
-      }
-      if (!document.querySelector('['+scopeAttr+'="1"]')) {
-        markScope(activeVideo.closest('article[data-testid="tweet"]'));
-      }
-    }
-  }
 
   // The full-screen / vertical X viewer uses its own bottom action strip.
   // Keep these two opt-in switches independent of the ordinary tweet controls.
@@ -264,8 +173,8 @@ internal val X_DISPLAY_SCRIPT = """
     el.setAttribute(attribute,'1');
     next.add(el);
   };
-  if (playingViewer && (flags[16] || flags[17])) {
-    if (flags[16]) {
+  if (playingViewer && (hide.viewerViews || hide.viewerShare)) {
+    if (hide.viewerViews) {
       document.querySelectorAll(
         '[data-testid="impressions"],[data-testid="analyticsButton"],' +
         '[data-testid="analytics"],[data-testid="viewCount"],' +
@@ -275,7 +184,7 @@ internal val X_DISPLAY_SCRIPT = """
         '[title*="views" i]'
       ).forEach(el=>markViewerAction(el,viewerViewAttribute,nextViewNodes));
     }
-    if (flags[17]) {
+    if (hide.viewerShare) {
       document.querySelectorAll(
         '[data-testid="share"],[data-testid*="shareButton" i],' +
         'button[aria-label*="share" i],button[aria-label*="分享"],' +
@@ -292,35 +201,6 @@ internal val X_DISPLAY_SCRIPT = """
     if (!nextShareNodes.has(el)) el.removeAttribute(viewerShareAttribute);
   }
 
-  const playbackScope = '['+scopeAttr+'="1"]';
-  const detailSelectors = [
-    '[data-testid="tweetText"]',
-    '[data-testid="media-caption"]',
-    '[data-testid="video-caption"]',
-    '[data-testid="videoDescription"]',
-    '[data-testid="videoTitle"]'
-  ];
-  const authorSelectors = [
-    '[data-testid="User-Name"]',
-    '[data-testid="UserName"]',
-    '[data-testid="User-Names"]',
-    '[data-testid^="UserAvatar-Container"]',
-    '[data-testid="Tweet-User-Avatar"]'
-  ];
-  // The combined switch hides caption + author with a single action.
-  // Independent switches below it still work when the combined switch is off.
-  if (flags[13] || flags[15]) detailSelectors.forEach(sel =>
-    selectors.push(playbackScope+' '+sel));
-  if (flags[14] || flags[15]) authorSelectors.forEach(sel =>
-    selectors.push(playbackScope+' '+sel));
-  if (flags[13] || flags[15]) selectors.push(
-    // X reuses [lang] and [dir=auto] in action groups too. Target only
-    // non-interactive text leaves, never parent rows containing actions.
-    playbackScope+' [data-testid^="immersive-tweet-ui-content-container"] ' +
-      'span[lang]:not(:has(button,a,[role="button"],[role="group"]))',
-    playbackScope+' [data-testid^="immersive-tweet-ui-content-container"] ' +
-      'span[dir="auto"]:not(:has(button,a,[role="button"],[role="group"]))'
-  );
   const id = 'mydownload-x-display';
   let style = document.getElementById(id);
   if (!style) {
@@ -329,9 +209,6 @@ internal val X_DISPLAY_SCRIPT = """
     (document.head || document.documentElement).appendChild(style);
   }
   const css = selectors.join(',\n') + ' { display: none !important; }' +
-    (mobileButtons.length ?
-      '\n@media (max-width: 900px) { ' + mobileButtons.join(',\n') +
-      ' { display: none !important; } }' : '') +
     '\n[data-mydownload-fab="1"] { display: none !important; }' +
     '\n['+viewerViewAttribute+'="1"],['+viewerShareAttribute+'="1"]' +
     ' { visibility: hidden !important; pointer-events: none !important; }';
@@ -380,23 +257,12 @@ internal val X_DISPLAY_SCRIPT = """
 """.trimIndent()
 
 internal fun xDisplayScript(options: XDisplayOptions): String {
-    // The bottom navigation, media-viewer text and below-progress-info switches were
-    // removed from Settings (the app now always hides them), so stored values of those
-    // old options must never take effect: they are passed as false.
-    val flags = listOf(
-        options.hideReply, options.hideRepost, options.hideViews,
-        options.hideShare, false,
-        false, false,
-        false, false,
-        false, false,
-        false, false,
-        false, false,
-        false,
-        options.hideViewerViews, options.hideViewerShare
-    ).joinToString(",") { it.toString() }
+    val hide = "{reply:" + options.hideReply + ",repost:" + options.hideRepost +
+        ",views:" + options.hideViews + ",share:" + options.hideShare +
+        ",viewerViews:" + options.hideViewerViews + ",viewerShare:" + options.hideViewerShare + "}"
     // Optional seekbar options are separate from the X cosmetic CSS.
     // Neither switch is enabled by default. No video DOM reparenting.
-    return X_DISPLAY_SCRIPT.replace("__FLAGS__", flags) +
+    return X_DISPLAY_SCRIPT.replace("__HIDE__", hide) +
         ";\n" + xVideoProgressScript(options) +
         ";\n" + xVideoNativeActionsScript(options)
 }
@@ -424,23 +290,6 @@ internal val X_VIDEO_NATIVE_ACTION_VISIBILITY_SCRIPT = """
     });
   state.showLike=__SHOW_LIKE__;
   state.showBookmark=__SHOW_BOOKMARK__;
-
-  // Never create replacement buttons. Remove v244's ineffective proxies.
-  const replica=window.__mydownloadXActionButtons;
-  if(replica){
-    replica.refresh=()=>{};
-    replica.root?.remove();
-    replica.root=null;
-    for(const el of replica.marks||[])
-      el?.removeAttribute?.('data-mydownload-x-action-native');
-    replica.marks?.clear?.();
-  }
-  document.getElementById('mydownload-x-video-actions')?.remove();
-  document.getElementById('mydownload-x-video-actions-css')?.remove();
-  document.getElementById('mydownload-x-action-hint')?.remove();
-  for(const el of document.querySelectorAll(
-    '[data-mydownload-x-action-native]'))
-    el.removeAttribute('data-mydownload-x-action-native');
 
   let sheet=document.getElementById(styleId);
   if(!sheet){
