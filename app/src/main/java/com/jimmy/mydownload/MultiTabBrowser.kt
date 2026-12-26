@@ -4809,6 +4809,11 @@ fun MultiTabBrowser(
     // X in-place fullscreen may hide the top status bar, but must ALWAYS
     // retain Android's bottom Back/Home/Recents navigation buttons.
     // Do not alter the video DOM or the swipe carousel.
+    // Its full-screen video is a window of its own: it would cover the page opened instead
+    // (下載管理, from a notification).
+    LaunchedEffect(visible) {
+        if (!visible && fullscreenView != null) currentWebView()?.webChromeClient?.onHideCustomView()
+    }
     val fullscreenMode = visible && (browserVideoFullscreen || fullscreenView != null)
     DisposableEffect(context, fullscreenMode) {
         val window = (context as? Activity)?.window

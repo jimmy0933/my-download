@@ -244,6 +244,7 @@ class DownloadService : Service() {
             .setContentTitle("下載完成")
             .setContentText(item.title)
             .setAutoCancel(true)
+            .setContentIntent(MainActivity.downloadsIntent(this, item.id))
             .build()
         // Own id: stopping the foreground service must not remove it, and
         // concurrent downloads must not overwrite each other.
@@ -259,6 +260,7 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setProgress(100, percentage.coerceIn(0, 100), percentage <= 0)
             .setOngoing(percentage < 100)
+            .setContentIntent(MainActivity.downloadsIntent(this))
             .build()
 
     private fun progress(

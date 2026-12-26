@@ -536,3 +536,8 @@
 - 下載管理：直接從本機檔案找。我的收藏：X 封面黑時從 mp4 找；只有 HLS 時抓最低畫質的一小段（15/40/70% 位置，init＋單一片段）解一張。
 - 已存成黑圖的舊縮圖下次顯示時會重找；確定整支都暗的記 `.dark`，不再重找。
 - X 網頁清單的封面是 X 提供的圖片，不處理。
+
+## APK 瘦身、點通知（v426+）
+- release 開啟 R8（`isMinifyEnabled`、`isShrinkResources`），49.7MB → 約 5MB；原本多半是沒用到的圖示庫。規則在 `app/proguard-rules.pro`：不改名稱（診斷記錄、當機堆疊仍可讀）。debug 不縮減，所以只有 release 壞掉時先懷疑這裡；新增靠名稱找類別的程式要加 keep。
+- 通知點擊：`MainActivity.downloadsIntent`。下載中 → 下載管理；下載完成 → 直接播放該影片，檔案不在就只開下載管理。用 `SINGLE_TOP｜CLEAR_TOP` 回到已開啟的畫面，分頁不會重載；由 `RootScreen` 的 `notificationTap` 處理一次。
+- 離開瀏覽器時會關閉網頁的 HTML5 全螢幕（獨立視窗，否則會蓋住下載管理）。

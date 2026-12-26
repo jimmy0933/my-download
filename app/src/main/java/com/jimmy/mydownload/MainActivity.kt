@@ -62,6 +62,38 @@ private val Green = Color(0xFF1D9BF0)
 private val Soft = Color(0xFF8B98A5)
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val ACTION_DOWNLOADS = "com.jimmy.mydownload.OPEN_DOWNLOADS"
+        private const val EXTRA_PLAY = "play"
+
+        /** For notifications: opens 下載管理, and plays the finished download [playId] if given. */
+        fun downloadsIntent(context: android.content.Context, playId: Long = 0L): android.app.PendingIntent =
+            android.app.PendingIntent.getActivity(
+                context, (playId % 100_000L).toInt(),
+                Intent(context, MainActivity::class.java).setAction(ACTION_DOWNLOADS)
+                    .putExtra(EXTRA_PLAY, playId)
+                    // Back to the screen that is already open, with its tabs.
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
+    }
+
+    /** Set by a tapped notification: 0 = the list, else the download to play; null = nothing. */
+    private var notificationTap by mutableStateOf<Long?>(null)
+
+    private fun readNotificationTap(intent: Intent?) {
+        if (intent?.action == ACTION_DOWNLOADS &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        ) notificationTap = intent.getLongExtra(EXTRA_PLAY, 0L)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readNotificationTap(intent)
+    }
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
@@ -75,7 +107,8 @@ class MainActivity : ComponentActivity() {
                     "分享的內容裡沒有網址", android.widget.Toast.LENGTH_LONG).show()
             }
         } else ""
-        setContent { RootScreen(shared) }
+        if (savedInstanceState == null) readNotificationTap(intent)
+        setContent { RootScreen(shared, notificationTap) { notificationTap = null } }
     }
 }
 
@@ -165,7 +198,7 @@ private fun deleteVideo(context: android.content.Context, item: DownloadRecord) 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RootScreen(shared: String) {
+fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -400,6 +433,27 @@ fun RootScreen(shared: String) {
             missing.map { it.id }.forEach { DownloadStore.remove(context, it) }
             downloads = DownloadStore.read(context)
         }
+    }
+
+    // A tapped notification: 下載管理, and straight into the video when it is a finished one.
+    LaunchedEffect(notificationTap) {
+        val id = notificationTap ?: return@LaunchedEffect
+        selectedLink = null
+        playingDownload = null
+        tab = 1
+        if (id != 0L) {
+            val (fresh, readable) = withContext(Dispatchers.IO) {
+                val list = DownloadStore.read(context)
+                val uri = list.firstOrNull { it.id == id }?.let { DownloadStore.contentUri(it) }
+                list to (uri != null && runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }.getOrDefault(false))
+            }
+            downloads = fresh
+            // Deleted or not reachable: the list alone says so.
+            if (readable) fresh.firstOrNull { it.id == id }?.let { playDownloaded(it) }
+        }
+        onTapHandled()
     }
 
     MaterialTheme(
