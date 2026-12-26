@@ -10,14 +10,11 @@ data class BrowserBookmark(
     val url: String, val title: String, val createdAt: Long,
     val category: String = "一般"
 )
-data class BrowserHistoryEntry(val url: String, val title: String, val visitedAt: Long)
 data class BrowserSession(val tabs: List<BrowserTabRecord>, val activeId: String)
 
 /** Persists only HTTP(S) pages and user's saved data; no cookies or passwords are copied. */
 object BrowserStore {
     const val MAX_TABS = 12
-    private const val MAX_BOOKMARKS = 300
-    private const val MAX_HISTORY = 250
     private const val PREF = "browser_store_v1"
     private const val TABS = "tabs"
     private const val ACTIVE = "active_tab"
@@ -36,6 +33,8 @@ object BrowserStore {
 
     @Synchronized
     fun loadSession(context: Context): BrowserSession {
+        // Earlier versions kept a list of visited pages that could not be seen or cleared.
+        if (prefs(context).contains(HISTORY)) prefs(context).edit().remove(HISTORY).apply()
         val entries = readArray(context, TABS)
         val tabs = buildList {
             for (i in 0 until minOf(entries.length(), MAX_TABS)) {
@@ -89,94 +88,5 @@ object BrowserStore {
                 )
             }
         }.distinctBy { it.url }
-    }
-
-    @Synchronized
-    fun toggleBookmark(context: Context, url: String, title: String): Boolean {
-        if (!BrowserAddress.isWebUrl(url)) return false
-        val old = bookmarks(context)
-        val already = old.any { it.url == url }
-        val updated = if (already) old.filter { it.url != url }
-        else listOf(BrowserBookmark(url, title.ifBlank { BrowserAddress.displayName(url) },
-            System.currentTimeMillis())) + old
-        val json = JSONArray()
-        updated.take(MAX_BOOKMARKS).forEach {
-            json.put(JSONObject().put("url", it.url).put("title", it.title)
-                .put("date", it.createdAt).put("category", it.category))
-        }
-        prefs(context).edit().putString(BOOKMARKS, json.toString()).apply()
-        return !already
-    }
-
-    /** Rename and categorize an existing bookmark without changing its URL or date. */
-    @Synchronized
-    fun updateBookmark(context: Context, url: String, title: String, category: String) {
-        val entries = bookmarks(context)
-        if (entries.none { it.url == url }) return
-        val normalizedTitle = title.trim().take(120).ifBlank {
-            BrowserAddress.displayName(url)
-        }
-        val normalizedCategory = category.trim().take(30).ifBlank { "一般" }
-        val output = JSONArray()
-        entries.forEach { bookmark ->
-            val saved = if (bookmark.url == url)
-                bookmark.copy(title = normalizedTitle, category = normalizedCategory)
-            else bookmark
-            output.put(JSONObject().put("url", saved.url).put("title", saved.title)
-                .put("date", saved.createdAt).put("category", saved.category))
-        }
-        prefs(context).edit().putString(BOOKMARKS, output.toString()).apply()
-    }
-
-    // History (250 entries) is parsed and rewritten on every page / clip change: done on a
-    // background thread with its own lock, so it never holds up the UI.
-    private val historyLock = Any()
-    private val historyWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
-
-    fun history(context: Context): List<BrowserHistoryEntry> = synchronized(historyLock) {
-        val array = readArray(context, HISTORY)
-        buildList {
-            for (i in 0 until array.length()) {
-                val data = array.optJSONObject(i) ?: continue
-                val url = data.optString("url")
-                if (BrowserAddress.isWebUrl(url)) add(
-                    BrowserHistoryEntry(url, data.optString("title"), data.optLong("date"))
-                )
-            }
-        }
-    }
-
-    fun recordVisit(context: Context, url: String, title: String) {
-        if (!BrowserAddress.isWebUrl(url)) return
-        val app = context.applicationContext
-        historyWriter.execute { runCatching { writeVisit(app, url, title) } }
-    }
-
-    private fun writeVisit(context: Context, url: String, title: String): Unit = synchronized(historyLock) {
-        val now = System.currentTimeMillis()
-        val old = history(context)
-        // Most recent visits first; don't create endless duplicate entries on SPA reloads.
-        if (old.firstOrNull()?.url == url && now - old.first().visitedAt < 15_000) return
-        val entries = listOf(
-            BrowserHistoryEntry(url, title.ifBlank { BrowserAddress.displayName(url) }, now)
-        ) + old.filterNot { it.url == url }
-        val array = JSONArray()
-        entries.take(MAX_HISTORY).forEach {
-            array.put(JSONObject().put("url", it.url).put("title", it.title).put("date", it.visitedAt))
-        }
-        prefs(context).edit().putString(HISTORY, array.toString()).apply()
-    }
-
-    fun removeHistory(context: Context, url: String): Unit = synchronized(historyLock) {
-        val array = JSONArray()
-        history(context).filterNot { it.url == url }.forEach { entry ->
-            array.put(JSONObject().put("url", entry.url).put("title", entry.title)
-                .put("date", entry.visitedAt))
-        }
-        prefs(context).edit().putString(HISTORY, array.toString()).apply()
-    }
-
-    fun clearHistory(context: Context): Unit = synchronized(historyLock) {
-        prefs(context).edit().remove(HISTORY).apply()
     }
 }

@@ -171,6 +171,11 @@ object StreamResolver {
     private val sizeClient: OkHttpClient = client.newBuilder()
         .callTimeout(12, TimeUnit.SECONDS).build()
 
+    /** A media playlist that is still growing (live): only its newest seconds are listed. */
+    fun isLive(playlist: String): Boolean =
+        !playlist.contains("#EXT-X-ENDLIST", true) &&
+            !playlist.contains("#EXT-X-PLAYLIST-TYPE:VOD", true)
+
     /** Sum of #EXTINF segment durations, in seconds. */
     fun sumExtinf(playlist: String): Double {
         var total = 0.0

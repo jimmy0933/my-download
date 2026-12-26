@@ -71,13 +71,23 @@ object AppLog {
     // After a slash the name runs up to its extension, blanks included; elsewhere it is one word.
     private val pathName = Regex("([/\\\\]|%2F)(?:(?!%2F)[^/\\\\\\n\"]){1,255}?" + NAME_END, RegexOption.IGNORE_CASE)
     private val bareName = Regex("[^\\s/\\\\\"'=：*]{1,255}" + NAME_END, RegexOption.IGNORE_CASE)
+    // Posts and videos: X's long numbers, and the shorter ones named as such.
+    private val longNumber = Regex("(?<![\\d.])\\d{10,}(?!\\d|us|ms)")
+    private val pathId = Regex("(/(?:status(?:es)?|videos?|(?:ext_tw|amplify|tweet|tv)_video(?:_thumb)?)/)[A-Za-z0-9_-]+", RegexOption.IGNORE_CASE)
+    private val namedId = Regex("(影片 ?ID(?: …|=)|畫面判斷=|目前=)\\d+")
     private val titleField = Regex("標題=[^\\n]*")
 
-    /** File names (and the titles they are made from) never appear in the log; the type stays. */
+    /** File names, titles, post IDs and video IDs never appear in the log. */
     internal fun maskNames(text: String): String = text
         .replace(titleField, "標題=***")
         .replace(pathName) { it.groupValues[1] + "***." + it.groupValues[2] }
         .replace(bareName) { "***." + it.groupValues[1] }
+        .replace(pathId) { it.groupValues[1] + "***" }
+        .replace(namedId) { it.groupValues[1] + "***" }
+        .replace(longNumber, "***")
+
+    /** Part of a longer text: an ID cut in half at either end is dropped too. */
+    internal fun excerpt(text: String): String = maskNames(text.trim { it.isDigit() })
 
     private fun write(context: Context, line: String) {
         synchronized(lock) {

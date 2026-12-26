@@ -143,7 +143,8 @@ private fun storageIsPresent(context: android.content.Context, uri: Uri): Boolea
 }
 
 private fun deleteVideo(context: android.content.Context, item: DownloadRecord) {
-    if (item.status != "完成") {
+    // Also a finished one: its MP4 may be under repair.
+    if (item.status != "完成" || item.repairProgress in 1..99) {
         runCatching { DownloadService.pause(context, item.id) }
     }
     listOf(item.uri, item.originalUri).filter { it.isNotBlank() }.distinct().forEach { path ->

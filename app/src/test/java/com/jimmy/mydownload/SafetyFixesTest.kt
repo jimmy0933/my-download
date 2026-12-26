@@ -1,5 +1,6 @@
 package com.jimmy.mydownload
 
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -46,7 +47,7 @@ class LogMaskTest {
     @Test fun keepsWhatIsNeededForDebugging() {
         val line = "12-26 10:00:00 [下載] 失敗 id=5：IOException HTTP 403\nat a.b.DownloadService.run(DownloadService.kt:10)\n"
         assertEquals(line, AppLog.maskNames(line))
-        assertEquals("/amplify_video/12/pl/***.m3u8 音訊", AppLog.maskNames("/amplify_video/12/pl/abc.m3u8 音訊"))
+        assertEquals("/amplify_video/***/pl/***.m3u8 音訊", AppLog.maskNames("/amplify_video/12/pl/abc.m3u8 音訊"))
     }
 }
 
@@ -71,5 +72,67 @@ class RemoveFavoriteMessageTest {
         assertTrue(XActions.undoneMessage(true, true).contains("並取消"))
         assertTrue(XActions.undoneMessage(false, true).contains("喜歡未確認"))
         assertTrue(XActions.undoneMessage(false, false).contains("喜歡、書籤未確認"))
+    }
+}
+
+class LogIdMaskTest {
+    @Test fun hidesPostAndVideoIds() {
+        val id = "1871234567890123456"
+        for (line in listOf(
+            "/user/status/$id/mediaviewer", "/user/status/20", "來源 影片ID=$id 候選=3",
+            "影片 ID …0123456 · HLS：HTTP 403", "預先查好 $id 影片=$id",
+            "一則 目前=$id 結果={\"id\":\"$id\",\"h\":\"a\",\"v\":\"$id\"}",
+            "https://video.twimg.com/amplify_video/$id/pl/a.m3u8",
+            "https://customers.iw01.xyz/api/v1/videos/223716/manifest"
+        )) {
+            val masked = AppLog.maskNames(line)
+            assertFalse(masked, Regex("\\d{6,}|status/\\d").containsMatchIn(masked))
+            assertEquals(masked, AppLog.maskNames(masked))
+        }
+        assertEquals("\",\"v\":\"", AppLog.excerpt("123456\",\"v\":\"18712"))
+    }
+
+    @Test fun keepsMeasurements() {
+        val line = "時間基準 10000000000us 軌道=2 480x852 長度=123456ms 任務=12345"
+        assertEquals(line, AppLog.maskNames(line))
+    }
+}
+
+class LivePlaylistTest {
+    @Test fun onlyFinishedPlaylistsCount() {
+        assertTrue(StreamResolver.isLive("#EXTM3U\n#EXTINF:5,\na.ts"))
+        assertTrue(StreamResolver.isLive("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:5,\na.ts"))
+        assertFalse(StreamResolver.isLive("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:5,\na.ts\n#EXT-X-ENDLIST"))
+        assertFalse(StreamResolver.isLive("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:5,\na.ts"))
+    }
+}
+
+class SegmentRetryTest {
+    @Test fun ridesOutAShortOutageButNotARefusal() {
+        val waits = (1..9).map { SegmentRetry.delayMs(it, null, "timeout")!! }
+        assertEquals(1_000L, waits.first())
+        assertTrue(waits.sum() >= 90_000L)
+        assertNull(SegmentRetry.delayMs(10, null, "timeout"))
+        assertNull(SegmentRetry.delayMs(1, 403, null))
+        assertNull(SegmentRetry.delayMs(1, null, "write failed: ENOSPC (No space left on device)"))
+        assertEquals(1_000L, SegmentRetry.delayMs(1, 503, null))
+    }
+}
+
+class RunCancellableTest {
+    @Test fun stopIsCalledWhileTheWorkIsStillBlocking() = kotlinx.coroutines.runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val stopped = java.util.concurrent.CountDownLatch(1)
+        var stoppedInTime = false
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
+            runCancellable({ stopped.countDown() }) {
+                started.countDown()
+                stoppedInTime = stopped.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        started.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        job.cancel()
+        job.join()
+        assertTrue(stoppedInTime)
     }
 }

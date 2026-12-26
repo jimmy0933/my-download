@@ -2787,8 +2787,6 @@ private fun decodeVideoPositions(raw: String): VideoPositions = runCatching {
     })
 }.getOrDefault(VideoPositions())
 
-private enum class BrowserLibrary { BOOKMARKS, HISTORY }
-
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2867,15 +2865,7 @@ fun MultiTabBrowser(
     var webRevision by remember { mutableIntStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var addressInput by remember { mutableStateOf("") }
-    var selectedSheet by remember { mutableStateOf<BrowserLibrary?>(null) }
-    var sheetSearch by remember { mutableStateOf("") }
-    var bookmarkCategory by remember { mutableStateOf("全部") }
-    var bookmarkSortByName by remember { mutableStateOf(false) }
-    var editingBookmark by remember { mutableStateOf<BrowserBookmark?>(null) }
-    var editTitle by remember { mutableStateOf("") }
-    var editCategory by remember { mutableStateOf("") }
-    var bookmarks by remember { mutableStateOf(BrowserStore.bookmarks(context)) }
-    var history by remember { mutableStateOf(BrowserStore.history(context)) }
+    val bookmarks = remember { BrowserStore.bookmarks(context) }
     var fullscreenView by remember { mutableStateOf<View?>(null) }
     var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var scanResults by remember { mutableStateOf(VideoPositions()) }
@@ -3276,7 +3266,7 @@ fun MultiTabBrowser(
             "document.querySelectorAll('video').forEach(function(v){try{v.pause()}catch(e){}})",
             null
         )
-        AppLog.log("返回", "點清單影片 → 開檢視分頁 " + url.takeLast(30))
+        AppLog.log("返回", "點清單影片 → 開檢視分頁 " + AppLog.maskNames(url).takeLast(30))
         // Free the tab limit: keep only this parent and its own chain of ancestors.
         val chain = HashSet<String>()
         var cursor: TabViewState? = parent
@@ -3355,7 +3345,7 @@ fun MultiTabBrowser(
           parentWeb.evaluateJavascript(xListNeighborScript(cur, dir, tries == 0,
               XClipLookup.postsWithoutVideo())) { raw ->
             val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
-            AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + text.take(60))
+            AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + AppLog.maskNames(text).take(60))
             val json = runCatching { JSONObject(text) }.getOrNull()
             if (json == null && text == "more" && tries < (if (ofAuthor) 25 else 12)) {
                 // The paused, detached list tab cannot load more posts. Attach it (behind the
@@ -3637,7 +3627,7 @@ fun MultiTabBrowser(
                 // A list step reloads the page (slower) -> wait ~5s there, ~2.7s in the feed.
                 val limit = if (inList) 24 else 14
                 if (attempt >= limit && dir != 0 && skips < 3) {
-                    AppLog.log("原生播放", "這張沒有可播影片，自動跳過 " + tab.url.takeLast(40))
+                    AppLog.log("原生播放", "這張沒有可播影片，自動跳過 " + AppLog.maskNames(tab.url).takeLast(40))
                     val here = tab.url
                     if (inList) {
                         lastListStep[0] = 0L
@@ -3668,7 +3658,7 @@ fun MultiTabBrowser(
                 if (webViews[tab.id] !== web || tab.url != url) return@evaluateJavascript
                 when (raw?.trim('"')) {
                     "video" -> {
-                        if (tab.webMode) AppLog.log("原生播放", "這是影片，改用內建播放器 " + url.takeLast(40))
+                        if (tab.webMode) AppLog.log("原生播放", "這是影片，改用內建播放器 " + AppLog.maskNames(url).takeLast(40))
                         tab.webMode = false
                         if (currentXOptions.useNativePlayer)
                             web.evaluateJavascript(X_VIEWER_SILENCE_SCRIPT, null)
@@ -3676,7 +3666,7 @@ fun MultiTabBrowser(
                         return@evaluateJavascript
                     }
                     "photo" -> if (!tab.webMode) {
-                        AppLog.log("原生播放", "這是圖片，顯示網頁 " + url.takeLast(40))
+                        AppLog.log("原生播放", "這是圖片，顯示網頁 " + AppLog.maskNames(url).takeLast(40))
                         tab.webMode = true
                     }
                 }
@@ -3852,7 +3842,7 @@ fun MultiTabBrowser(
                 view: WebView?, detail: android.webkit.RenderProcessGoneDetail?
             ): Boolean {
                 AppLog.log("網頁", "網頁程序被系統結束（當機=" + detail?.didCrash() + "），重新載入 " +
-                    tab.url.takeLast(48))
+                    AppLog.maskNames(tab.url).takeLast(48))
                 if (webViews[tab.id] === web) webViews.remove(tab.id)
                 (web.parent as? ViewGroup)?.removeView(web)
                 web.destroy()
@@ -3944,9 +3934,6 @@ fun MultiTabBrowser(
                 if (url != null) updateUrl(url)
                 if (tab.parentTabId != null && currentXOptions.useNativePlayer)
                     view?.evaluateJavascript(X_VIEWER_SILENCE_SCRIPT, null)
-                if (url != null && BrowserAddress.isWebUrl(url) && !isReload) {
-                    BrowserStore.recordVisit(context, url, tab.title)
-                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -3963,9 +3950,6 @@ fun MultiTabBrowser(
                 }
                 tab.canBack = web.canGoBack()
                 tab.canForward = web.canGoForward()
-                if (url != null && BrowserAddress.isWebUrl(url)) {
-                    BrowserStore.recordVisit(context, url, tab.title)
-                }
                 if (url != null && tab.restoreTarget == url) {
                     restoreScroll(web, tab, url)
                 }
@@ -4181,7 +4165,7 @@ fun MultiTabBrowser(
                 }
                 if (point != null) {
                     tab.returnStack.removeAt(tab.returnStack.size - 1)
-                    AppLog.log("返回", "回到上一頁 " + point.url.takeLast(48) + " 剩" + tab.returnStack.size)
+                    AppLog.log("返回", "回到上一頁 " + AppLog.maskNames(point.url).takeLast(48) + " 剩" + tab.returnStack.size)
                     tab.returnRestoreUntil = System.currentTimeMillis() + 3000L
                     tab.autoEnterStarted = false
                     tab.webMode = false
@@ -4221,11 +4205,11 @@ fun MultiTabBrowser(
         val target = if (list.currentIndex - steps >= 0)
             list.getItemAtIndex(list.currentIndex - steps)?.url else null
         val savedY = target?.let { selected.scrollByUrl[it]?.native } ?: -1
-        AppLog.log("返回", "按返回 從=" + fromUrl.takeLast(36) + " 退" + steps + "步到=" +
-            (target ?: "").takeLast(30) + " 已存Y=" + savedY)
+        AppLog.log("返回", "按返回 從=" + AppLog.maskNames(fromUrl).takeLast(36) + " 退" + steps + "步到=" +
+            AppLog.maskNames((target ?: "")).takeLast(30) + " 已存Y=" + savedY)
         for (delay in longArrayOf(500L, 1500L, 3000L)) {
             web.postDelayed({
-                AppLog.log("返回", "現在=" + (web.url ?: "").takeLast(30) + " Y=" + web.scrollY +
+                AppLog.log("返回", "現在=" + AppLog.maskNames((web.url ?: "")).takeLast(30) + " Y=" + web.scrollY +
                     " 目標Y=" + savedY + " 延遲=" + delay)
             }, delay)
         }
@@ -4778,7 +4762,7 @@ fun MultiTabBrowser(
                         browser.evaluateJavascript(X_LAYOUT_DIAG_SCRIPT) { raw ->
                             val line = "web=" + browser.width + "x" + browser.height +
                                 " 區域=" + viewportWidth + "x" + viewportHeight +
-                                " " + raw.take(1800)
+                                " " + AppLog.excerpt(raw.take(1800))
                             if (line != lastLayoutDiag ||
                                 System.currentTimeMillis() - lastLayoutDiagAt > 20_000) {
                                 lastLayoutDiag = line
@@ -5317,170 +5301,6 @@ fun MultiTabBrowser(
             text = { Text(discoveryMessage) },
             confirmButton = {
                 TextButton(onClick = { discoveryMessage = "" }) { Text("確定") }
-            }
-        )
-    }
-
-    if (selectedSheet != null) {
-        ModalBottomSheet(
-            onDismissRequest = { selectedSheet = null },
-            containerColor = BrowserPanel
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 17.dp)
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (selectedSheet == BrowserLibrary.BOOKMARKS) "我的書籤" else "瀏覽紀錄",
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (selectedSheet == BrowserLibrary.HISTORY && history.isNotEmpty()) {
-                        TextButton(onClick = {
-                            BrowserStore.clearHistory(context)
-                            history = emptyList()
-                        }) { Text("清除全部紀錄") }
-                    }
-                }
-                OutlinedTextField(
-                    value = sheetSearch, onValueChange = { sheetSearch = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("搜尋網站名稱或網址") },
-                    singleLine = true
-                )
-                val term = sheetSearch.trim()
-                if (selectedSheet == BrowserLibrary.BOOKMARKS) {
-                    val categories = listOf("全部") +
-                        bookmarks.map { it.category }.distinct().sorted()
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        categories.forEach { category ->
-                            FilterChip(
-                                selected = bookmarkCategory == category,
-                                onClick = { bookmarkCategory = category },
-                                label = { Text(category) }
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = { bookmarkSortByName = !bookmarkSortByName }
-                    ) {
-                        Text(if (bookmarkSortByName) "排序：名稱 ↑" else "排序：最近加入 ↓")
-                    }
-                    val filtered = bookmarks.filter {
-                        (bookmarkCategory == "全部" || it.category == bookmarkCategory) &&
-                            (term.isEmpty() || it.title.contains(term, true) ||
-                                it.url.contains(term, true) || it.category.contains(term, true))
-                    }
-                    val matches = if (bookmarkSortByName)
-                        filtered.sortedBy { it.title.lowercase() }
-                    else filtered.sortedByDescending { it.createdAt }
-                    LazyColumn(
-                        Modifier.fillMaxWidth().heightIn(max = 450.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        items(matches, key = { it.url }) { bookmark ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF2F3336)),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    Modifier.weight(1f).clickable {
-                                        selectedSheet = null
-                                        navigate(bookmark.url)
-                                    }.padding(13.dp)
-                                ) {
-                                    Text(bookmark.title, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                    Text(bookmark.category + " · " + bookmark.url,
-                                        color = Color(0xFF8B98A5),
-                                        maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                                }
-                                IconButton(onClick = {
-                                    editingBookmark = bookmark
-                                    editTitle = bookmark.title
-                                    editCategory = bookmark.category
-                                }) { Icon(Icons.Default.Edit, "編輯書籤名稱及分類") }
-                                IconButton(onClick = {
-                                    BrowserStore.toggleBookmark(context, bookmark.url, bookmark.title)
-                                    bookmarks = BrowserStore.bookmarks(context)
-                                }) { Icon(Icons.Default.Delete, "刪除書籤") }
-                            }
-                        }
-                    }
-                } else {
-                    val matches = history.filter { term.isEmpty() ||
-                        it.title.contains(term, true) || it.url.contains(term, true) }
-                    LazyColumn(
-                        Modifier.fillMaxWidth().heightIn(max = 450.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        items(matches, key = { it.url }) { visit ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF2F3336)),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    Modifier.weight(1f).clickable {
-                                        selectedSheet = null
-                                        navigate(visit.url)
-                                    }.padding(13.dp)
-                                ) {
-                                    Text(visit.title.ifBlank { BrowserAddress.displayName(visit.url) },
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(visit.url, color = Color(0xFF8B98A5),
-                                        maxLines = 1, style = MaterialTheme.typography.bodySmall)
-                                }
-                                IconButton(onClick = {
-                                    BrowserStore.removeHistory(context, visit.url)
-                                    history = BrowserStore.history(context)
-                                }) { Icon(Icons.Default.Delete, "刪除這筆紀錄") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (editingBookmark != null) {
-        AlertDialog(
-            onDismissRequest = { editingBookmark = null },
-            title = { Text("編輯書籤") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = editTitle, onValueChange = { editTitle = it },
-                        label = { Text("名稱") }, singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = editCategory, onValueChange = { editCategory = it },
-                        label = { Text("分類，例如：影片、社群、常用") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    editingBookmark?.let { bookmark ->
-                        BrowserStore.updateBookmark(
-                            context, bookmark.url, editTitle, editCategory
-                        )
-                    }
-                    bookmarks = BrowserStore.bookmarks(context)
-                    editingBookmark = null
-                }) { Text("儲存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingBookmark = null }) { Text("取消") }
             }
         )
     }

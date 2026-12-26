@@ -48,3 +48,16 @@ object Mp4Ranges {
             totalBytes.toDouble() / (1024L * 1024L))
     }
 }
+
+/** When to ask again for an HLS part that failed. */
+object SegmentRetry {
+    /** Wait before retry number [failures]; null: asking again will not help. */
+    fun delayMs(failures: Int, httpCode: Int?, message: String?): Long? = when {
+        // Expired / forbidden links.
+        httpCode in setOf(401, 403, 404, 410) -> null
+        // The phone is full.
+        message.orEmpty().contains("ENOSPC") || message.orEmpty().contains("No space left", true) -> null
+        failures > 9 -> null
+        else -> (1_000L shl (failures - 1)).coerceAtMost(20_000L)
+    }
+}

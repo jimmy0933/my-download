@@ -146,6 +146,21 @@ internal object NativeResume {
     }
 }
 
+/**
+ * Runs blocking [work]; [stop] is called the moment the caller is cancelled. (A job's
+ * invokeOnCompletion comes only after the blocking call has returned by itself.)
+ */
+internal suspend fun runCancellable(stop: () -> Unit, work: () -> Unit) =
+    kotlinx.coroutines.coroutineScope {
+        val job = launch(kotlinx.coroutines.Dispatchers.IO) { work() }
+        try {
+            job.join()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            stop()
+            throw e
+        }
+    }
+
 /** Downloads the first part of upcoming clips into [NativePlayerCache] (mp4 only). */
 @OptIn(UnstableApi::class)
 internal object NativePrefetch {
@@ -164,12 +179,12 @@ internal object NativePrefetch {
                 val spec = androidx.media3.datasource.DataSpec.Builder()
                     .setUri(android.net.Uri.parse(url)).setLength(1_500_000L).build()
                 val writer = androidx.media3.datasource.cache.CacheWriter(source, spec, null, null)
-                try {
-                    kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-                        ?.invokeOnCompletion { writer.cancel() }
-                    writer.cache()
-                } catch (e: Exception) {
-                    done.remove(url)
+                runCancellable({ writer.cancel() }) {
+                    try {
+                        writer.cache()
+                    } catch (e: Exception) {
+                        done.remove(url)
+                    }
                 }
             }
         }
@@ -418,7 +433,7 @@ fun NativeXPlayer(
             player.play()
             AppLog.log(
                 "原生播放",
-                "開始 " + video.substringBefore('?').takeLast(60) + (if (audio != null) " +音訊" else "")
+                "開始 " + AppLog.maskNames(video.substringBefore('?')).takeLast(60) + (if (audio != null) " +音訊" else "")
             )
         }
         errorText = ""

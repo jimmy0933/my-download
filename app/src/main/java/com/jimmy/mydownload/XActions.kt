@@ -100,7 +100,7 @@ internal object XActions {
                 val text = r.body?.string().orEmpty()
                 val ok = r.isSuccessful && !text.contains("\"errors\"")
                 AppLog.log("收藏", "X 取消" + label + " " + tweetId + (if (ok) " 完成" else
-                    " 失敗 HTTP " + r.code + " " + text.take(160)))
+                    " 失敗 HTTP " + r.code + " " + AppLog.excerpt(text.take(160))))
                 ok
             }
         }.onFailure { AppLog.log("收藏", "X 取消" + label + " 失敗 " + (it.message ?: "")) }

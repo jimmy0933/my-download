@@ -248,7 +248,7 @@ internal object XImportCollector {
     private fun cursorHint(body: String): String {
         val at = body.indexOf("cursor", ignoreCase = true)
         return "長度=" + body.length + " cursor=" + Regex("cursor", RegexOption.IGNORE_CASE).findAll(body).count() +
-            (if (at >= 0) " 片段=" + body.substring((at - 150).coerceAtLeast(0), (at + 250).coerceAtMost(body.length)) else "")
+            (if (at >= 0) " 片段=" + AppLog.excerpt(body.substring((at - 150).coerceAtLeast(0), (at + 250).coerceAtMost(body.length))) else "")
     }
 
     private class Ctx(val restId: String, val handle: String, val avatar: String)
@@ -332,7 +332,7 @@ internal object XImportCollector {
         AppLog.log("收藏", "匯入：內容 長度=" + body.length + " rest_id=" + count("\"rest_id\"") +
             " video_info=" + count("video_info") + " variants=" + count("variants") +
             " mp4=" + count(".mp4") + " m3u8=" + count(".m3u8") +
-            " 開頭=" + body.take(300).replace('\n', ' ') +
-            (if (at >= 0) " 片段=" + body.substring((at - 200).coerceAtLeast(0), (at + 200).coerceAtMost(body.length)) else ""))
+            " 開頭=" + AppLog.excerpt(body.take(300)).replace('\n', ' ') +
+            (if (at >= 0) " 片段=" + AppLog.excerpt(body.substring((at - 200).coerceAtLeast(0), (at + 200).coerceAtMost(body.length))) else ""))
     }
 }

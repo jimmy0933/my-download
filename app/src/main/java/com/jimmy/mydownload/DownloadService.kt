@@ -139,10 +139,10 @@ class DownloadService : Service() {
                 val record = DownloadStore.get(this@DownloadService, id) ?: return@launch
                 AppLog.log(
                     if (repairRequest) "修復" else "下載",
-                    "開始 id=" + id + " kind=" + record.kind + " 畫質=" + record.label +
-                        " 網址=" + record.url.substringBefore('?').takeLast(90) +
+                    "開始 任務=" + id % 100000 + " kind=" + record.kind + " 畫質=" + record.label +
+                        " 網址=" + AppLog.maskNames(record.url.substringBefore('?')).takeLast(90) +
                         " 音訊清單=" + (if (record.audioUrl.isBlank()) "無"
-                        else record.audioUrl.substringBefore('?').takeLast(70))
+                        else AppLog.maskNames(record.audioUrl.substringBefore('?')).takeLast(70))
                 )
                 if (repairRequest) {
                     if (record.kind != "hls" || record.status != "完成")
@@ -161,7 +161,7 @@ class DownloadService : Service() {
                     else it.copy(status = "已暫停")
                 }
             } catch (e: Exception) {
-                AppLog.error(if (repairRequest) "修復" else "下載", "失敗 id=$id", e)
+                AppLog.error(if (repairRequest) "修復" else "下載", "失敗 任務=" + id % 100000, e)
                 val reason = friendlyMessage(e)
                 DownloadStore.patch(this@DownloadService, id) {
                     if (repairRequest) it.copy(
@@ -171,6 +171,13 @@ class DownloadService : Service() {
                 }
             } finally {
                 jobs.remove(id)
+                if (DownloadStore.get(this@DownloadService, id) == null) {
+                    // Deleted from the list while this was still writing.
+                    restartAfterStop.remove(id)
+                    listOf(".part", ".mp4", ".audio.part").forEach {
+                        File(tempFile(id).parentFile, id.toString() + it).delete()
+                    }
+                }
                 when (restartAfterStop.remove(id)) {
                     ACTION_REPAIR -> runCatching { repair(this@DownloadService, id) }
                     ACTION_START -> runCatching { start(this@DownloadService, id) }
@@ -455,6 +462,49 @@ class DownloadService : Service() {
     }
     private class HttpStatusException(val code: Int) : IOException("片段 HTTP $code")
 
+    /** Appends one HLS part to [target]; rides out a dropped connection for about two minutes. */
+    private suspend fun appendSegment(
+        item: DownloadRecord, address: String, target: File, name: String, status: String
+    ) {
+        val before = target.length()
+        var failures = 0
+        while (true) {
+            coroutineContext.ensureActive()
+            try {
+                java.io.RandomAccessFile(target, "rw").use { it.setLength(before) }
+                val request = BrowserMediaRequest.builder(address, item.referer, item.userAgent).build()
+                StreamResolver.client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw HttpStatusException(response.code)
+                    val body = response.body ?: throw IOException("內容是空的")
+                    FileOutputStream(target, true).use { output ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(65536)
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                output.write(buffer, 0, n)
+                            }
+                        }
+                    }
+                }
+                if (failures > 0) reportStatus(item, status)
+                return
+            } catch (e: Exception) {
+                coroutineContext.ensureActive()
+                val wait = SegmentRetry.delayMs(++failures, (e as? HttpStatusException)?.code, e.message)
+                    ?: throw IOException(name + " 失敗：" + e.message, e)
+                AppLog.log("下載", name + " 第 " + failures + " 次重試 " + e.javaClass.simpleName)
+                reportStatus(item, "連線中斷，自動重試中")
+                kotlinx.coroutines.delay(wait)
+            }
+        }
+    }
+
+    /** Changes the status text only; the progress stays where it is. */
+    private fun reportStatus(item: DownloadRecord, status: String) =
+        progress(item, status, DownloadStore.get(this, item.id)?.progress ?: 0)
+
     private data class Segments(
         val list: List<String>, val fragmented: Boolean, val audioUrl: String = ""
     )
@@ -465,9 +515,6 @@ class DownloadService : Service() {
         if (!text.trimStart().startsWith("#EXTM3U")) throw IOException("M3U8 內容格式錯誤")
         if (text.contains("#EXT-X-KEY:", true) || text.contains("#EXT-X-SESSION-KEY:", true)) {
             throw IOException("加密 HLS 不支援")
-        }
-        if (text.contains("#EXT-X-PLAYLIST-TYPE:EVENT", true)) {
-            throw IOException("直播串流不支援下載")
         }
         if (text.contains("#EXT-X-BYTERANGE:", true) || text.contains("#EXT-X-DISCONTINUITY", true)) {
             throw IOException("此 HLS 使用尚未支援的串流格式")
@@ -497,6 +544,7 @@ class DownloadService : Service() {
             return if (url.queryParameter("access_token") != null) address else
                 url.newBuilder().addQueryParameter("access_token", token).build().toString()
         }
+        if (StreamResolver.isLive(text)) throw IOException("直播還沒結束，無法下載完整影片，請等直播結束後再試")
         val segments = mutableListOf<String>()
         var fragmented = false
         var mediaSegments = 0
@@ -552,7 +600,8 @@ class DownloadService : Service() {
                 .getOrNull()?.firstOrNull { it.label == item.label }
             if (refreshed != null) {
                 item = item.copy(url = refreshed.url)
-                DownloadStore.save(this, item)
+                // patch, not save: save would bring back an entry deleted meanwhile.
+                DownloadStore.patch(this, item.id) { it.copy(url = refreshed.url) }
             }
         }
         val manifest = StreamResolver.fetchText(item.url, item.referer, item.userAgent)
@@ -568,40 +617,7 @@ class DownloadService : Service() {
         var lastHlsReport = 0L
         for (index in count until sources.list.size) {
             coroutineContext.ensureActive()
-            val before = partial.length()
-            var error: Exception? = null
-            var success = false
-            for (attempt in 0 until 3) {
-                coroutineContext.ensureActive()
-                try {
-                    java.io.RandomAccessFile(partial, "rw").use { it.setLength(before) }
-                    val request = BrowserMediaRequest.builder(sources.list[index], item.referer, item.userAgent).build()
-                    StreamResolver.client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw HttpStatusException(response.code)
-                        FileOutputStream(partial, true).use { output ->
-                            response.body?.byteStream()?.use { input ->
-                                val buffer = ByteArray(65536)
-                                while (true) {
-                                    coroutineContext.ensureActive()
-                                    val n = input.read(buffer)
-                                    if (n < 0) break
-                                    output.write(buffer, 0, n)
-                                }
-                            } ?: throw IOException("空白影片片段")
-                        }
-                    }
-                    success = true
-                    break
-                } catch (e: Exception) {
-                    coroutineContext.ensureActive()
-                    error = e
-                    // Expired/forbidden links will not recover by retrying.
-                    val fatal = e is HttpStatusException && e.code in setOf(401, 403, 404, 410)
-                    if (fatal) break
-                    kotlinx.coroutines.delay(attempt * 1500L + 500L)
-                }
-            }
-            if (!success) throw IOException("片段 " + (index + 1) + " 失敗：" + error?.message)
+            appendSegment(item, sources.list[index], partial, "片段 " + (index + 1), "下載中")
             // Persisting history rewrites the whole JSON list; do it at most a few
             // times per second. A stale checkpoint only re-fetches a few segments.
             val now = SystemClock.elapsedRealtime()
@@ -708,42 +724,7 @@ class DownloadService : Service() {
         target.delete()
         for ((index, address) in audio.list.withIndex()) {
             coroutineContext.ensureActive()
-            var failure: Exception? = null
-            var done = false
-            val before = target.length()
-            for (attempt in 0 until 3) {
-                coroutineContext.ensureActive()
-                try {
-                    java.io.RandomAccessFile(target, "rw").use { it.setLength(before) }
-                    val request = BrowserMediaRequest.builder(
-                        address, item.referer, item.userAgent
-                    ).build()
-                    StreamResolver.client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw HttpStatusException(response.code)
-                        FileOutputStream(target, true).use { output ->
-                            response.body?.byteStream()?.use { input ->
-                                val buffer = ByteArray(65536)
-                                while (true) {
-                                    coroutineContext.ensureActive()
-                                    val n = input.read(buffer)
-                                    if (n < 0) break
-                                    output.write(buffer, 0, n)
-                                }
-                            } ?: throw IOException("空白音訊片段")
-                        }
-                    }
-                    done = true
-                    break
-                } catch (e: Exception) {
-                    coroutineContext.ensureActive()
-                    failure = e
-                    if (e is HttpStatusException && e.code in setOf(401, 403, 404, 410)) break
-                    kotlinx.coroutines.delay(attempt * 1500L + 500L)
-                }
-            }
-            if (!done) throw IOException(
-                "音訊片段 " + (index + 1) + " 失敗：" + failure?.message
-            )
+            appendSegment(item, address, target, "音訊片段 " + (index + 1), "下載音訊")
         }
         if (target.length() <= 0L) throw IOException("音訊下載內容是空的")
     }
@@ -884,6 +865,10 @@ class DownloadService : Service() {
         coroutineContext.ensureActive()
         progress(item, "正在儲存影片", 98)
         val uri = saveVideo(item, file, ext, mime)
+        if (DownloadStore.get(this, item.id) == null) {
+            runCatching { deleteSavedVideo(Uri.parse(uri)) }
+            throw CancellationException("已刪除")
+        }
         DownloadStore.patch(this, item.id) {
             it.copy(status = "完成", progress = 100, uri = uri,
                 error = note, bytes = file.length(), checkpoint = 0,
@@ -1086,7 +1071,7 @@ class DownloadService : Service() {
                 runCatching { deleteSavedVideo(savedUri) }
                 throw IOException("修復檔儲存驗證失敗，舊影片已保留：" + (e.message ?: "無法讀取"), e)
             }
-            coroutineContext.ensureActive()
+            // No pause from here on: the new file is complete and must get its entry.
             DownloadStore.patch(this, item.id) { record ->
                 record.copy(
                     uri = newUri,
@@ -1098,6 +1083,8 @@ class DownloadService : Service() {
                 )
             }
             if (DownloadStore.get(this, item.id)?.uri != newUri) {
+                // The entry was deleted meanwhile: nothing would ever point to the new file.
+                runCatching { deleteSavedVideo(savedUri) }
                 throw IOException("無法更新修復紀錄，舊影片保留")
             }
 
