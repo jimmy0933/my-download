@@ -4385,7 +4385,7 @@ fun MultiTabBrowser(
                 "偵測",
                 "strict=" + strictActive + " 影片ID=" + mediaId.ifBlank { "無" } +
                     " 已捕捉=" + discovered.size + " 關聯=" + associated.size +
-                    " 使用=" + all.size + " 標題=" + title.take(40)
+                    " 使用=" + all.size
             )
             if (all.isEmpty()) {
                 discoveryMessage = if (strictActive)
@@ -4486,11 +4486,14 @@ fun MultiTabBrowser(
         importStatus = null
         val found = importRun[1]
         val added = importRun[2]
+        val failure = if (stopped) "" else XImportCollector.failure
         AppLog.log("收藏", "從 X 匯入：找到 " + found + " 部，新增 " + added +
-            (if (stopped) "（停止）" else ""))
+            (if (stopped) "（停止）" else if (failure.isNotEmpty()) "（中斷）" else ""))
         Toast.makeText(context,
-            if (found == 0) "沒有找到影片。請把診斷記錄的「收藏」行傳給開發者。"
-            else "匯入完成：找到 " + found + " 部，新增 " + added + " 部（已存在的略過）",
+            if (failure.isNotEmpty()) "匯入中斷，清單沒有讀完：" + failure + "。已新增 " + added +
+                " 部，稍後可再匯入一次（已存在的會略過）"
+            else if (found == 0) "沒有找到影片。請把診斷記錄的「收藏」行傳給開發者。"
+            else (if (stopped) "已停止匯入：找到 " else "匯入完成：找到 ") + found + " 部，新增 " + added + " 部（已存在的略過）",
             Toast.LENGTH_LONG).show()
     }
 
@@ -4498,6 +4501,8 @@ fun MultiTabBrowser(
         if (importRun[0] != run) return
         saveImported()
         importStatus = if (XImportCollector.waitingForRequest) "正在連線 X…"
+            else if (XImportCollector.waiting.isNotEmpty()) XImportCollector.waiting +
+                "（已加入 " + importRun[2] + " 部）"
             else "背景匯入中… 已加入 " + importRun[2] + " 部（找到 " + importRun[1] + "）"
         // X's own list request was captured: the page can go back to where it was.
         if (!XImportCollector.waitingForRequest) restoreMainTab()
@@ -4882,14 +4887,16 @@ fun MultiTabBrowser(
             if (entry != null && entry.pageUrl == nativeTab.url) {
                 if (FavoriteStore.contains(context, entry.mediaId)) {
                     val removed = FavoriteStore.all(context).firstOrNull { it.mediaId == entry.mediaId }
-                    FavoriteStore.remove(context, entry.mediaId)
-                    AppLog.log("收藏", "移出我的收藏 " + entry.mediaId)
-                    XActions.unlikeAndUnbookmark(removed?.postUrl ?: nativeTab.url,
-                        currentWebView()?.settings?.userAgentString.orEmpty())
-                    nativeLiked[nativeTab.id] = false
-                    nativeBookmarked[nativeTab.id] = false
-                    Toast.makeText(context, "已移出我的收藏，並取消 X 的喜歡、書籤",
-                        Toast.LENGTH_SHORT).show()
+                    XActions.confirmRemoveFavorite(context, entry.mediaId,
+                        removed?.postUrl ?: nativeTab.url,
+                        currentWebView()?.settings?.userAgentString.orEmpty(),
+                        onUndone = { like, bookmark ->
+                            // Unless another clip is on screen by now.
+                            if (nativeStreams[nativeTab.id]?.mediaId == entry.mediaId) {
+                                if (like) nativeLiked[nativeTab.id] = false
+                                if (bookmark) nativeBookmarked[nativeTab.id] = false
+                            }
+                        })
                 } else {
                     val avatar = nativeAvatar[nativeTab.id]
                     FavoriteStore.add(context, Favorite(

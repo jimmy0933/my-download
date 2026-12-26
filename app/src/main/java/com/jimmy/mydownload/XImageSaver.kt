@@ -57,9 +57,9 @@ internal object XImageSaver {
                         throw e
                     }
                     saved++
-                    AppLog.log("圖片", "已儲存 " + id + "." + ext)
+                    AppLog.log("圖片", "已儲存 " + ext)
                 }
-            }.onFailure { AppLog.log("圖片", "儲存失敗 " + raw + " " + (it.message ?: "")) }
+            }.onFailure { AppLog.log("圖片", "儲存失敗 " + (it.message ?: "")) }
         }
         saved
     }

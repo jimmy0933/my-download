@@ -66,8 +66,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
         DownloadStore.pauseInterrupted(this)
-        val shared = if (intent?.action == Intent.ACTION_SEND) {
-            intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        // Only a new share: not when Android re-creates the screen or reopens it from Recents.
+        val shared = if (savedInstanceState == null && intent?.action == Intent.ACTION_SEND &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            BrowserAddress.sharedUrl(text).orEmpty().also {
+                if (it.isEmpty()) android.widget.Toast.makeText(this,
+                    "分享的內容裡沒有網址", android.widget.Toast.LENGTH_LONG).show()
+            }
         } else ""
         setContent { RootScreen(shared) }
     }
@@ -118,6 +124,24 @@ private fun openVideo(context: android.content.Context, item: DownloadRecord) {
     VideoPlayerApps.open(context, uri, mime)
 }
 
+/**
+ * True only when the video is certain to be deleted. A file on an SD card / USB drive that is
+ * not plugged in cannot be read either, but it is still there.
+ */
+private fun storageIsPresent(context: android.content.Context, uri: Uri): Boolean {
+    val primary = android.os.Environment.getExternalStorageState() ==
+        android.os.Environment.MEDIA_MOUNTED
+    if (!DocumentsContract.isDocumentUri(context, uri)) return primary
+    if (uri.authority != "com.android.externalstorage.documents") return false
+    val volume = DocumentsContract.getDocumentId(uri).substringBefore(':')
+    if (volume == "primary" || volume == "home") return primary
+    return context.getSystemService(android.os.storage.StorageManager::class.java)
+        .storageVolumes.any {
+            it.uuid.equals(volume, ignoreCase = true) &&
+                it.state == android.os.Environment.MEDIA_MOUNTED
+        }
+}
+
 private fun deleteVideo(context: android.content.Context, item: DownloadRecord) {
     if (item.status != "完成") {
         runCatching { DownloadService.pause(context, item.id) }
@@ -145,7 +169,8 @@ fun RootScreen(shared: String) {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var tab by rememberSaveable { mutableIntStateOf(if (shared.isNotBlank()) 1 else 0) }
+    var tab by rememberSaveable { mutableIntStateOf(
+        if (shared.isNotBlank() && BrowserAddress.xPostPath(shared) == null) 1 else 0) }
     var playingFavorite by remember { mutableStateOf<Favorite?>(null) }
     val favoritesPlaying = playingFavorite != null
     var playingDownload by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -160,8 +185,8 @@ fun RootScreen(shared: String) {
     var downloadButtonOpacityPercent by remember {
         mutableIntStateOf(DownloadSettings.floatingButtonOpacityPercent(context))
     }
-    var manualUrl by rememberSaveable { mutableStateOf(shared) }
-    var browserOpenRequest by remember { mutableStateOf<String?>(null) }
+    // A shared X post needs X's own page (its plain HTML holds no video): open it in the browser.
+    var browserOpenRequest by remember { mutableStateOf(BrowserAddress.xPostPath(shared)) }
     var browserImportRequest by remember { mutableStateOf<String?>(null) }
 
     var selectedLink by remember { mutableStateOf<String?>(null) }
@@ -172,6 +197,9 @@ fun RootScreen(shared: String) {
     var sourceFailures by remember { mutableStateOf<List<String>>(emptyList()) }
     var currentRequest by remember { mutableIntStateOf(0) }
     var downloads by remember { mutableStateOf<List<DownloadRecord>>(emptyList()) }
+    var confirmDelete by remember { mutableStateOf<DownloadRecord?>(null) }
+    // Finished downloads whose file cannot be read right now (e.g. SD card taken out).
+    var unreadable by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     fun showDownload(link: String) {
         if (!link.startsWith("https://", true)) return
@@ -301,6 +329,10 @@ fun RootScreen(shared: String) {
 
     fun playDownloaded(item: DownloadRecord) {
         if (item.status != "完成") return
+        if (item.id in unreadable) {
+            scope.launch { snackbar.showSnackbar("找不到檔案，SD 卡可能沒有插好") }
+            return
+        }
         lastSeenDownload = item.id
         if (DownloadSettings.videoPlayer(context) == VideoPlayerApps.BUILT_IN_LOCAL &&
             DownloadStore.contentUri(item) != null) {
@@ -334,18 +366,18 @@ fun RootScreen(shared: String) {
         }
     }
 
-    // Opening the download manager drops finished entries whose video file was
-    // deleted outside the app, so the list never shows dead items.
     // A link shared into the app is parsed straight away (the paste box is gone).
     LaunchedEffect(Unit) {
-        if (shared.trim().startsWith("https://")) showDownload(shared.trim())
+        if (shared.isNotBlank() && BrowserAddress.xPostPath(shared) == null) showDownload(shared)
     }
 
+    // Opening the download manager drops finished entries whose video file was deleted
+    // outside the app. When its storage is not there, the entry stays and is marked.
     LaunchedEffect(tab) {
         if (tab != 1) playingDownload = null
         if (tab != 3) playingFavorite = null
         if (tab != 1) return@LaunchedEffect
-        val missing = withContext(Dispatchers.IO) {
+        val (missing, absent) = withContext(Dispatchers.IO) {
             DownloadStore.read(context)
                 .filter { it.status == "完成" && it.uri.isNotBlank() }
                 .filter { record ->
@@ -357,10 +389,14 @@ fun RootScreen(shared: String) {
                         it is IllegalArgumentException }
                     gone
                 }
-                .map { it.id }
+                .partition { record ->
+                    val uri = DownloadStore.contentUri(record)
+                    uri != null && runCatching { storageIsPresent(context, uri) }.getOrDefault(false)
+                }
         }
+        unreadable = absent.map { it.id }.toSet()
         if (missing.isNotEmpty()) {
-            missing.forEach { DownloadStore.remove(context, it) }
+            missing.map { it.id }.forEach { DownloadStore.remove(context, it) }
             downloads = DownloadStore.read(context)
         }
     }
@@ -375,6 +411,31 @@ fun RootScreen(shared: String) {
             onSurfaceVariant = Color(0xFF71767B), outline = Color(0xFF2F3336)
         )
     ) {
+        confirmDelete?.let { item ->
+            AlertDialog(
+                onDismissRequest = { confirmDelete = null },
+                title = { Text("刪除這個下載？") },
+                text = {
+                    Text(item.title + "\n\n" + when {
+                        item.id in unreadable -> "目前讀不到檔案，只會移除這筆紀錄。"
+                        item.uri.isNotBlank() -> "手機裡的影片檔會一起刪除，無法復原。"
+                        else -> "已下載的部分會一起刪除，無法復原。"
+                    })
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDelete = null
+                        // The newest state: it may have finished while the question was open.
+                        if (item.id in unreadable) DownloadStore.remove(context, item.id)
+                        else deleteVideo(context, DownloadStore.get(context, item.id) ?: item)
+                        downloads = DownloadStore.read(context)
+                    }) { Text("刪除", color = Color(0xFFF4212E)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDelete = null }) { Text("取消") }
+                }
+            )
+        }
         Scaffold(
             containerColor = Navy,
             snackbarHost = { SnackbarHost(snackbar) },
@@ -482,6 +543,11 @@ fun RootScreen(shared: String) {
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
+                                        if (item.id in unreadable) {
+                                            Text("找不到檔案，SD 卡可能沒有插好",
+                                                color = Color(0xFFFFBC92),
+                                                style = MaterialTheme.typography.labelSmall)
+                                        }
                                         if (item.error.isNotBlank() && item.status != "完成") {
                                             Text(item.error, color = Color(0xFFFFBC92),
                                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -499,10 +565,7 @@ fun RootScreen(shared: String) {
                                             DownloadService.pause(context, item.id)
                                         }) { Icon(Icons.Default.Pause, "暫停", tint = Green) }
                                     }
-                                    IconButton(onClick = {
-                                        deleteVideo(context, item)
-                                        downloads = DownloadStore.read(context)
-                                    }) {
+                                    IconButton(onClick = { confirmDelete = item }) {
                                         Icon(Icons.Default.Delete, "刪除",
                                             tint = Color(0xFFF4212E))
                                     }
@@ -513,7 +576,8 @@ fun RootScreen(shared: String) {
                 }
                 if (tab == 1 && playingDownload != null) {
                     // Built-in player for downloads: up/down swipes go through the finished ones.
-                    val playable = downloads.filter { it.status == "完成" && it.uri.isNotBlank() }
+                    val playable = downloads.filter {
+                        it.status == "完成" && it.uri.isNotBlank() && it.id !in unreadable }
                     val index = playable.indexOfFirst { it.id == playingDownload }
                     val current = playable.getOrNull(index)
                     if (current == null) {
@@ -588,11 +652,7 @@ fun RootScreen(shared: String) {
                             favorite = if (tab == 3 && playingFavorite != null) true else null,
                             onFavorite = {
                                 playingFavorite?.let { f ->
-                                    FavoriteStore.remove(context, f.mediaId)
-                                    AppLog.log("收藏", "移出我的收藏 " + f.mediaId)
-                                    XActions.unlikeAndUnbookmark(f.postUrl, defaultUserAgent)
-                                    android.widget.Toast.makeText(context,
-                                        "已移出我的收藏，並取消 X 的喜歡、書籤", android.widget.Toast.LENGTH_SHORT).show()
+                                    XActions.confirmRemoveFavorite(context, f.mediaId, f.postUrl, defaultUserAgent)
                                 }
                             }
                         )

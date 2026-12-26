@@ -18,6 +18,12 @@ internal object XImportCollector {
         private set
     @Volatile var status = ""
         private set
+    /** Why the import stopped before the end of the list; "" when it did reach the end. */
+    @Volatile var failure = ""
+        private set
+    /** Shown instead of the count while waiting to ask X again. */
+    @Volatile var waiting = ""
+        private set
     @Volatile private var wanted = Regex("Bookmark", RegexOption.IGNORE_CASE)
     @Volatile private var captured = false
     @Volatile private var cancelled = false
@@ -29,6 +35,7 @@ internal object XImportCollector {
     @Synchronized fun start(likes: Boolean) {
         generation++
         items.clear(); drained = 0; captured = false; cancelled = false; done = false
+        failure = ""; waiting = ""
         wanted = Regex(if (likes) "Like" else "Bookmark", RegexOption.IGNORE_CASE)
         status = "正在連線 X…"
         active = true
@@ -67,10 +74,13 @@ internal object XImportCollector {
         var url = startUrl
         var pages = 0
         var emptyPages = 0
+        var withoutVideo = 0
+        var problem = ""
         val usedCursors = HashSet<String>()
         try {
-            while (!cancelled && gen == generation && pages < 2_000) {
-                val body = get(url, headers) ?: break
+            while (!cancelled && gen == generation) {
+                if (pages >= 2_000) { problem = "清單太長"; break }
+                val body = get(url, headers, gen)
                 pages++
                 val json = JSONObject(body)
                 val before = count()
@@ -80,41 +90,106 @@ internal object XImportCollector {
                 status = "背景匯入中… 已找到 " + count() + " 部影片（第 " + pages + " 頁）"
                 AppLog.log("收藏", "匯入：" + op + " 第 " + pages + " 頁 +" + added + "（共 " + count() + "）")
                 if (pages == 1 && added == 0) describe(body)
-                emptyPages = if (added == 0) emptyPages + 1 else 0
-                if (emptyPages >= 3) { AppLog.log("收藏", "匯入：連續 3 頁沒有影片，結束"); break }
+                // The end of the list: pages without posts. Posts without a video are not the end.
+                emptyPages = if (body.contains("\"rest_id\"")) 0 else emptyPages + 1
+                withoutVideo = if (added == 0) withoutVideo + 1 else 0
+                if (emptyPages >= 3) { AppLog.log("收藏", "匯入：連續 3 頁沒有貼文，結束"); break }
+                if (withoutVideo >= 30) { problem = "連續 30 頁沒有新影片"; break }
                 val cursor = bottomCursor(json) ?: bottomCursorText(body)
                 if (cursor == null) {
+                    if (json.has("errors")) problem = "X 回傳錯誤"
                     AppLog.log("收藏", "匯入：第 " + pages + " 頁沒有下一頁游標 " + cursorHint(body))
                     break
                 }
                 if (!usedCursors.add(cursor)) { AppLog.log("收藏", "匯入：游標重複，結束"); break }
                 url = withCursor(startUrl, cursor) ?: run {
-                    AppLog.log("收藏", "匯入：無法組下一頁網址"); null
+                    problem = "無法讀取下一頁"; null
                 } ?: break
                 Thread.sleep(700)
             }
         } catch (e: Exception) {
+            problem = when (e) {
+                is ImportStopped -> e.message.orEmpty()
+                is java.io.IOException -> "網路連線中斷"
+                else -> "無法解析 X 的回應"
+            }
             AppLog.log("收藏", "匯入：" + op + " 失敗 " + (e.message ?: ""))
         }
-        if (gen != generation) return
-        status = "匯入完成，已找到 " + count() + " 部"
-        done = true
+        synchronized(this) {
+            if (gen != generation) return
+            waiting = ""
+            failure = problem
+            status = (if (problem.isEmpty()) "匯入完成" else "匯入中斷") + "，已找到 " + count() + " 部"
+            done = true
+        }
+        if (problem.isNotEmpty()) AppLog.log("收藏", "匯入中斷：" + problem)
     }
 
-    private fun get(url: String, headers: Map<String, String>): String? {
+    private class ImportStopped(message: String) : Exception(message)
+
+    /** Milliseconds to wait before asking again after [failures] failures; null: give up. */
+    fun retryDelay(code: Int, failures: Int, resetAtSeconds: Long?, nowMs: Long): Long? = when {
+        // Too many requests: X says when it accepts them again (normally within 15 minutes).
+        code == 429 -> if (failures > 3) null else
+            ((resetAtSeconds?.let { it * 1000L - nowMs + 2_000L }) ?: (failures * 60_000L))
+                .coerceIn(5_000L, 16 * 60_000L)
+        // 0: no connection.
+        code == 0 || code >= 500 -> if (failures > 5) null else failures * failures * 2_000L
+        else -> null
+    }
+
+    /** Wait in short steps, so 停止 (or a new import) ends it at once. */
+    private fun pause(millis: Long, reason: String, gen: Int) {
+        val until = System.nanoTime() + millis * 1_000_000L
+        while (true) {
+            val left = (until - System.nanoTime()) / 1_000_000L
+            if (cancelled || gen != generation) throw ImportStopped("已停止")
+            if (left <= 0L) break
+            waiting = reason + "，" + (left / 1000L + 1L) + " 秒後繼續…"
+            Thread.sleep(left.coerceAtMost(500L))
+        }
+        waiting = ""
+    }
+
+    /** One page; retries after a dropped connection or X's rate limit, else [ImportStopped]. */
+    private fun get(url: String, headers: Map<String, String>, gen: Int): String {
+        var failures = 0
+        while (true) {
+            var code = 0
+            var resetAt: Long? = null
+            try {
+                request(url, headers).use { response ->
+                    code = response.code
+                    resetAt = response.header("x-rate-limit-reset")?.toLongOrNull()
+                    if (response.isSuccessful) {
+                        return response.body?.string() ?: throw java.io.IOException("空白回應")
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                code = 0
+                AppLog.log("收藏", "匯入：連線失敗 " + e.javaClass.simpleName)
+            }
+            failures++
+            if (code != 0) AppLog.log("收藏", "匯入：HTTP " + code)
+            val reason = when {
+                code == 0 -> "網路連線中斷"
+                code == 429 -> "X 暫時限制讀取次數"
+                else -> "X 拒絕讀取（HTTP " + code + "）"
+            }
+            val wait = retryDelay(code, failures, resetAt, System.currentTimeMillis())
+                ?: throw ImportStopped(reason)
+            pause(wait, reason, gen)
+        }
+    }
+
+    private fun request(url: String, headers: Map<String, String>): okhttp3.Response {
         val builder = okhttp3.Request.Builder().url(url).get()
         headers.forEach { (k, v) ->
             if (!k.equals("Accept-Encoding", true) && !k.equals("Range", true)) builder.header(k, v)
         }
         CookieManager.getInstance().getCookie(url)?.let { builder.header("Cookie", it) }
         if (headers.keys.none { it.equals("Referer", true) }) builder.header("Referer", "https://x.com/")
-        StreamResolver.client.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                AppLog.log("收藏", "匯入：HTTP " + response.code)
-                return null
-            }
-            return response.body?.string()
-        }
+        return StreamResolver.client.newCall(builder.build()).execute()
     }
 
     private fun withCursor(url: String, cursor: String?): String? = runCatching {

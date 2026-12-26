@@ -67,6 +67,18 @@ object AppLog {
         writer.execute { write(context, format.format(Date(at)) + " [" + tag + "] " + message + "\n") }
     }
 
+    private const val NAME_END = "\\.(mp4|m4v|m4s|mov|mkv|webm|ts|m3u8|jpe?g|png|webp|gif)(?![A-Za-z0-9])"
+    // After a slash the name runs up to its extension, blanks included; elsewhere it is one word.
+    private val pathName = Regex("([/\\\\]|%2F)(?:(?!%2F)[^/\\\\\\n\"]){1,255}?" + NAME_END, RegexOption.IGNORE_CASE)
+    private val bareName = Regex("[^\\s/\\\\\"'=：*]{1,255}" + NAME_END, RegexOption.IGNORE_CASE)
+    private val titleField = Regex("標題=[^\\n]*")
+
+    /** File names (and the titles they are made from) never appear in the log; the type stays. */
+    internal fun maskNames(text: String): String = text
+        .replace(titleField, "標題=***")
+        .replace(pathName) { it.groupValues[1] + "***." + it.groupValues[2] }
+        .replace(bareName) { "***." + it.groupValues[1] }
+
     private fun write(context: Context, line: String) {
         synchronized(lock) {
             runCatching {
@@ -75,7 +87,7 @@ object AppLog {
                     // Keep only the newest half.
                     file.writeText(file.readText().takeLast((MAX_BYTES / 2).toInt()))
                 }
-                file.appendText(line)
+                file.appendText(maskNames(line))
             }
         }
     }
@@ -89,7 +101,8 @@ object AppLog {
     }
 
     fun read(context: Context): String = synchronized(lock) {
-        runCatching { File(context.filesDir, FILE).readText() }.getOrDefault("")
+        // Masked again: lines written by earlier versions still hold names.
+        runCatching { maskNames(File(context.filesDir, FILE).readText()) }.getOrDefault("")
     }.ifBlank { "（目前沒有記錄）" }
 
     fun clear(context: Context) {

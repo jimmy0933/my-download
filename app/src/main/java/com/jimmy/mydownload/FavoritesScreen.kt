@@ -169,10 +169,7 @@ fun FavoritesScreen(
                 }
                 IconButton(
                     onClick = {
-                        FavoriteStore.remove(context, favorite.mediaId)
-                        AppLog.log("收藏", "移出我的收藏 " + favorite.mediaId)
-                        XActions.unlikeAndUnbookmark(favorite.postUrl, userAgent)
-                        Toast.makeText(context, "已移出，並取消 X 的喜歡、書籤", Toast.LENGTH_SHORT).show()
+                        XActions.confirmRemoveFavorite(context, favorite.mediaId, favorite.postUrl, userAgent)
                     },
                     modifier = Modifier.align(Alignment.TopEnd).size(32.dp)
                 ) {
