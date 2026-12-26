@@ -131,7 +131,12 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `MultiTabBrowser.kt`（最大，~3700 行） | 瀏覽器本體、分頁狀態、所有注入的 X 腳本、輪詢迴圈（`LaunchedEffect(visible, selected.id)`）、返回邏輯、外部連結封鎖、工具列。 |
+| `MultiTabBrowser.kt`（最大，~2700 行） | 瀏覽器本體、分頁狀態、輪詢迴圈（`LaunchedEffect(visible, selected.id)`）、返回、匯入。 |
+| `XDisplayScripts.kt` | 注入腳本：按鈕／文字顯示、字級、愛心書籤。 |
+| `XPlayerPageScripts.kt` | 注入腳本：X 影片頁的縮放、全螢幕、橫向、雙擊快轉、播放頁判斷。 |
+| `XViewerTabScripts.kt` | 注入腳本：內建播放器底下的播放分頁、版面診斷。 |
+| `XListScripts.kt` | 注入腳本：清單滑動、「上次看到」、上下一則影片。 |
+| `VideoControls.kt`、`Av01BrowserLinks.kt` | 浮動膠囊；AV01 縮圖掃描。 |
 | `XVideoProgress.kt` | 自訂進度條、藏原生拖曳條的 CSS、單點叫出進度條的邏輯（含點影片下方 140px）。 |
 | `DownloadService.kt` | 前景服務、HLS 下載 / 合併（`MediaExtractor`/`MediaMuxer`）、空間檢查。 |
 | `StreamResolver.kt`, `MediaCandidateResolver.kt`, `BrowserVideoDiscovery.kt` | 影片來源偵測、品質清單與大小預估、主影片 ID 對應。 |
@@ -140,7 +145,7 @@
 | `AppLog.kt` | 診斷記錄（見第 6 節）。 |
 | `XMediaNavigation.kt` | 媒體路由判斷（`isMediaViewer`），有單元測試。 |
 
-`MultiTabBrowser.kt` 內的重要腳本常數 / 函式（搜尋名稱即可定位）：
+重要的腳本常數 / 函式（搜尋名稱即可定位）：
 
 - `X_DISPLAY_SCRIPT`：隱藏規則（底部導覽、發文鈕、回覆 / 轉貼 / 分享 / 觀看數的 aria-label 版本、
   右下角浮動鈕位置偵測 `data-mydownload-fab`）。
@@ -541,3 +546,8 @@
 - release 開啟 R8（`isMinifyEnabled`、`isShrinkResources`），49.7MB → 約 5MB；原本多半是沒用到的圖示庫。規則在 `app/proguard-rules.pro`：不改名稱（診斷記錄、當機堆疊仍可讀）。debug 不縮減，所以只有 release 壞掉時先懷疑這裡；新增靠名稱找類別的程式要加 keep。
 - 通知點擊：`MainActivity.downloadsIntent`。下載中 → 下載管理；下載完成 → 直接播放該影片，檔案不在就只開下載管理。用 `SINGLE_TOP｜CLEAR_TOP` 回到已開啟的畫面，分頁不會重載；由 `RootScreen` 的 `notificationTap` 處理一次。
 - 離開瀏覽器時會關閉網頁的 HTML5 全螢幕（獨立視窗，否則會蓋住下載管理）。
+
+## 維護（v427+）
+- 腳本從 `MultiTabBrowser.kt` 搬到各 `*Scripts.kt`，內容沒改（搬移前後 APK 內的長字串逐字相同）。`MultiTabBrowser()` 本體仍是一個大函式，狀態互相牽連，要拆需先能在實機上驗證 X 頁面。
+- 移除沒有入口的程式：`SiteBrowser`、網址輸入、13 個沒人讀的 X 顯示設定、恆為 true 的 `useNativePlayer`。找死碼可看 release 建置產生的 `app/build/outputs/mapping/release/usage.txt`。
+- PR 會跑 `.github/workflows/android-check.yml`：單元測試＋R8 release 建置，用臨時金鑰，不發佈。
