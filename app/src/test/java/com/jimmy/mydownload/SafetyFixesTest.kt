@@ -224,3 +224,25 @@ class FavoriteSourcesTest {
         assertTrue(sources.all { it.title == "me_123456789" && it.userAgent == "ua" })
     }
 }
+
+class ProgressFileTest {
+    private fun record(id: Long) = DownloadRecord(id, "t", "u", "", "hls", "")
+
+    @Test fun progressComesBackAfterTheAppWasEnded() {
+        val saved = listOf(record(1), record(2))
+        val now = record(2).copy(status = "下載中", progress = 40, bytes = 5_000_000_000L, checkpoint = 7, error = "")
+        val back = DownloadStore.withProgress(saved, DownloadStore.progressText(listOf(now)))
+        assertEquals(listOf(record(1), now), back)
+    }
+
+    @Test fun damagedProgressIsIgnored() {
+        val saved = listOf(record(1))
+        assertEquals(saved, DownloadStore.withProgress(saved, ""))
+        assertEquals(saved, DownloadStore.withProgress(saved, "[{\"id\":1}]"))
+    }
+
+    @Test fun onlyPicturesOfRemovedEntriesAreDeleted() {
+        val names = listOf("1_a.jpg", "1_a.jpg.dark", "2_b.jpg", "2_b.jpg.dark", "3_c.jpg.tmp")
+        assertEquals(listOf("2_b.jpg", "2_b.jpg.dark", "3_c.jpg.tmp"), ThumbFiles.unused(names, setOf("1_a.jpg")))
+    }
+}

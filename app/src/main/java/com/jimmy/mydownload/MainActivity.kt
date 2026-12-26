@@ -44,6 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,7 +108,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
-        DownloadStore.pauseInterrupted(this)
+        // Read in the background: the screen must not wait for long lists.
+        val app = applicationContext
+        Thread {
+            val downloads = DownloadStore.read(app)
+            val favorites = FavoriteStore.all(app)
+            ThumbFiles.trim(app, downloads, favorites)
+        }.start()
         if (savedInstanceState == null) readRequest(intent)
         setContent {
             RootScreen(sharedLink, { sharedLink = null }, notificationTap) { notificationTap = null }
@@ -410,13 +419,27 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
             }
     }
 
-    // Read the list off the main thread and only recompose when something changed.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val fresh = withContext(Dispatchers.IO) { DownloadStore.read(context) }
-            if (fresh != downloads) downloads = fresh
-            delay(900)
+    // Read the list off the main thread, at most about once a second, only after a change and
+    // only while the app is on screen.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            DownloadStore.changes.collect {
+                val fresh = withContext(Dispatchers.IO) { DownloadStore.read(context) }
+                if (fresh != downloads) downloads = fresh
+                delay(900)
+            }
         }
+    }
+    // Saved videos seen since the app came on screen: files can only be deleted elsewhere
+    // while it is not.
+    val seenFiles = remember { HashSet<String>() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) seenFiles.clear()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // A link shared into the app is parsed straight away (the paste box is gone).
@@ -442,21 +465,27 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
         if (tab != 1) playingDownload = null
         if (tab != 3) playingFavorite = null
         if (tab != 1) return@LaunchedEffect
-        val (missing, absent) = withContext(Dispatchers.IO) {
-            DownloadStore.read(context)
-                .filter { it.status == "完成" && it.uri.isNotBlank() }
-                .filter { record -> DownloadStore.contentUri(record)?.let { isGone(context, it) } == true }
-                .partition { record ->
+        val saved = withContext(Dispatchers.IO) { DownloadStore.read(context) }
+            .filter { it.status == "完成" && it.uri.isNotBlank() }
+        // The newest (on screen) at once and every time, the others little by little.
+        val others = saved.drop(FILES_AT_ONCE).filter { it.uri !in seenFiles }
+        for (part in listOf(saved.take(FILES_AT_ONCE)) + others.chunked(FILES_AT_ONCE)) {
+            val (gone, there) = withContext(Dispatchers.IO) {
+                part.partition { record -> DownloadStore.contentUri(record)?.let { isGone(context, it) } == true }
+            }
+            val (missing, absent) = withContext(Dispatchers.IO) {
+                gone.partition { record ->
                     val uri = DownloadStore.contentUri(record)
                     uri != null && runCatching { storageIsPresent(context, uri) }.getOrDefault(false)
                 }
-        }
-        unreadable = absent.map { it.id }.toSet()
-        if (missing.isNotEmpty()) {
+            }
+            there.mapTo(seenFiles) { it.uri }
+            unreadable = unreadable - part.map { it.id }.toSet() + absent.map { it.id }
             // Not one whose repair put a new file in place meanwhile.
             missing.filter { DownloadStore.get(context, it.id)?.uri == it.uri }
                 .forEach { DownloadStore.remove(context, it.id) }
-            downloads = DownloadStore.read(context)
+            if (missing.isNotEmpty()) downloads = DownloadStore.read(context)
+            delay(50)
         }
     }
 
@@ -904,10 +933,13 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
 }
 
 
+/** Files looked at in one go when 下載管理 opens. */
+private const val FILES_AT_ONCE = 20
+
 /** Preview frames already read, so scrolling the list does not decode the videos again. */
 private val downloadThumbs = android.util.LruCache<String, android.graphics.Bitmap>(60)
 
-/** Small preview frame of a finished download, read from the saved video. */
+/** Small preview frame of a finished download: kept on disk, else read from the saved video. */
 @Composable
 private fun DownloadThumb(item: DownloadRecord) {
     val context = LocalContext.current
@@ -916,17 +948,21 @@ private fun DownloadThumb(item: DownloadRecord) {
     ) {
         value = if (item.status != "完成" || item.uri.isBlank()) null else
             downloadThumbs.get(item.uri) ?:
-            withContext(Dispatchers.IO) {
+            // A few at a time; the ones scrolled away are dropped from the queue.
+            withContext(FavoriteThumbs.dispatcher) {
                 runCatching {
-                    val retriever = android.media.MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(context, Uri.parse(item.uri))
-                        BrightFrame.from(retriever)
-                            ?.let { android.graphics.Bitmap.createScaledBitmap(
-                                it, 160, (160f * it.height / it.width).toInt()
-                                    .coerceAtLeast(1), true) }
-                    } finally {
-                        runCatching { retriever.release() }
+                    val file = ThumbFiles.download(context, item)
+                    ThumbFiles.load(file) ?: run {
+                        val retriever = android.media.MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(context, Uri.parse(item.uri))
+                            BrightFrame.from(retriever)
+                                ?.let { android.graphics.Bitmap.createScaledBitmap(
+                                    it, 160, (160f * it.height / it.width).toInt()
+                                        .coerceAtLeast(1), true) }
+                        } finally {
+                            runCatching { retriever.release() }
+                        }?.also { ThumbFiles.save(file, it) }
                     }
                 }.getOrNull()?.also { downloadThumbs.put(item.uri, it) }
             }

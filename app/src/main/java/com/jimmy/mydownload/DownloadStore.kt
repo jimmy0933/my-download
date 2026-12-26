@@ -100,26 +100,70 @@ object DownloadStore {
     /** Finished entries kept in the list; unfinished ones are never dropped. */
     internal const val MAX_FINISHED = 1_000
     private const val PROGRESS_SAVE_MS = 2_000L
+    private const val PROGRESS_PREF = "download_progress"
+    private const val REVISION = "revision"
 
-    // The list in memory is the truth once loaded: progress updates come many times a
-    // second, and reading or writing the whole history each time was a major source of lag.
+    // The list in memory is the truth once loaded. The file is written by one background
+    // thread: the whole history can be a megabyte, and neither the screen nor a download may
+    // wait for it. While downloading, only the changed numbers are saved, in a small file of
+    // their own that belongs to one [REVISION] of the history (an older one is ignored).
     private var cachedList: List<DownloadRecord>? = null
-    private var lastWriteAt = 0L
+    /** The history differs from what is on disk. */
+    private var unsaved = false
+    /** Entries whose progress changed since the whole history was saved. */
+    private val moved = HashSet<Long>()
+    private var progressSaveAt = 0L
     /** The saved history could not be read completely: do not judge files by it. */
     private var incomplete = false
+    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** A new value after every change of the list. */
+    val changes: kotlinx.coroutines.flow.StateFlow<Int> = _changes
+
+    /**
+     * The first call reads the file and puts right what an ended app left behind: nothing can
+     * be running yet. MainActivity makes that call in the background.
+     */
     fun read(context: Context): List<DownloadRecord> = synchronized(lock) {
         cachedList?.let { return@synchronized it }
-        val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .getString(KEY, "[]") ?: "[]"
-        val json = runCatching { JSONArray(raw) }.getOrElse { incomplete = true; JSONArray() }
-        val list = (0 until json.length()).mapNotNull { index ->
+        val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val json = runCatching { JSONArray(prefs.getString(KEY, "[]") ?: "[]") }
+            .getOrElse { incomplete = true; JSONArray() }
+        val saved = (0 until json.length()).mapNotNull { index ->
             runCatching { fromJson(json.getJSONObject(index)) }.getOrNull()
         }
-        if (list.size != json.length()) incomplete = true
+        if (saved.size != json.length()) incomplete = true
+        val progress = context.getSharedPreferences(PROGRESS_PREF, Context.MODE_PRIVATE)
+        val newest = if (progress.getLong(REVISION, -1L) != prefs.getLong(REVISION, 0L)) saved
+            else withProgress(saved, progress.getString(KEY, "").orEmpty())
+        val list = newest.map(::afterInterruption)
         cachedList = list
+        if (list != saved) write(context, list)
+        if (!incomplete) cleanUp(context, list)
         list
     }
+
+    /** The numbers that change while downloading or repairing. */
+    internal fun progressText(items: List<DownloadRecord>): String = JSONArray().apply {
+        items.forEach {
+            put(JSONObject().put("id", it.id).put("status", it.status).put("progress", it.progress)
+                .put("bytes", it.bytes).put("checkpoint", it.checkpoint).put("error", it.error)
+                .put("repairStatus", it.repairStatus).put("repairProgress", it.repairProgress))
+        }
+    }.toString()
+
+    internal fun withProgress(items: List<DownloadRecord>, text: String): List<DownloadRecord> = runCatching {
+        val array = JSONArray(text)
+        val byId = (0 until array.length()).map { array.getJSONObject(it) }.associateBy { it.getLong("id") }
+        items.map { item ->
+            val j = byId[item.id] ?: return@map item
+            item.copy(status = j.getString("status"), progress = j.getInt("progress"),
+                bytes = j.getLong("bytes"), checkpoint = j.getInt("checkpoint"),
+                error = j.getString("error"), repairStatus = j.getString("repairStatus"),
+                repairProgress = j.getInt("repairProgress"))
+        }
+    }.getOrDefault(items)
 
     /** Newest first: drops only the oldest finished entries beyond [max]. */
     internal fun trimmed(items: List<DownloadRecord>, max: Int = MAX_FINISHED): List<DownloadRecord> {
@@ -129,15 +173,41 @@ object DownloadStore {
     }
 
     private fun write(context: Context, items: List<DownloadRecord>) {
-        val kept = trimmed(items)
-        cachedList = kept
-        lastWriteAt = android.os.SystemClock.elapsedRealtime()
+        cachedList = trimmed(items)
+        unsaved = true
+        _changes.value++
+        val app = context.applicationContext
+        saver.execute { saveNow(app) }
+    }
+
+    /** On [saver] only. Several changes in a row are saved once. False: not on disk. */
+    private fun saveNow(context: Context): Boolean {
+        val history = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val whole: Boolean
+        val items = synchronized(lock) {
+            val all = cachedList ?: return true
+            whole = unsaved
+            if (!whole && moved.isEmpty()) return true
+            unsaved = false
+            if (whole) { moved.clear(); all } else all.filter { it.id in moved }
+        }
+        if (!whole) return context.getSharedPreferences(PROGRESS_PREF, Context.MODE_PRIVATE).edit()
+            .putLong(REVISION, history.getLong(REVISION, 0L)).putString(KEY, progressText(items)).commit()
         val array = JSONArray()
-        kept.forEach { array.put(toJson(it)) }
-        val raw = array.toString()
-        // apply(): in-memory state updates at once; disk write is asynchronous.
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit().putString(KEY, raw).apply()
+        items.forEach { array.put(toJson(it)) }
+        val ok = history.edit().putString(KEY, array.toString())
+            .putLong(REVISION, history.getLong(REVISION, 0L) + 1L).commit()
+        if (!ok) {
+            synchronized(lock) { unsaved = true }
+            AppLog.log("下載", "下載紀錄無法寫入手機")
+        }
+        return ok
+    }
+
+    /** Waits until every change so far is on disk. Not on the main thread. */
+    fun flush(context: Context): Boolean {
+        val app = context.applicationContext
+        return runCatching { saver.submit<Boolean> { saveNow(app) }.get() }.getOrDefault(false)
     }
 
     fun save(context: Context, item: DownloadRecord) = synchronized(lock) {
@@ -180,11 +250,16 @@ object DownloadStore {
      * between, the last seconds are simply fetched again.
      */
     fun patchProgress(context: Context, id: Long, change: (DownloadRecord) -> DownloadRecord) = synchronized(lock) {
-        if (android.os.SystemClock.elapsedRealtime() - lastWriteAt >= PROGRESS_SAVE_MS) patch(context, id, change)
-        else cachedList = read(context).map { if (it.id == id) change(it) else it }
+        cachedList = read(context).map { if (it.id == id) change(it) else it }
+        moved += id
+        _changes.value++
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - progressSaveAt >= PROGRESS_SAVE_MS) {
+            progressSaveAt = now
+            val app = context.applicationContext
+            saver.execute { saveNow(app) }
+        }
     }
-
-    @Volatile private var interruptedChecked = false
 
     /** What an entry left by an ended app really is; the same object when nothing was running. */
     internal fun afterInterruption(it: DownloadRecord): DownloadRecord = when {
@@ -203,17 +278,8 @@ object DownloadStore {
         return id !in ids || name.contains(".repair-source.") || name.endsWith(".repair.mp4")
     }
 
-    /**
-     * Once per app start: nothing can be running yet, so entries still marked as running
-     * were cut off when Android ended the app. Show them as paused (Continue resumes them).
-     */
-    fun pauseInterrupted(context: Context) = synchronized(lock) {
-        if (interruptedChecked) return@synchronized
-        interruptedChecked = true
-        val records = read(context)
-        val checked = records.map(::afterInterruption)
-        if (checked != records) write(context, checked)
-        if (incomplete) return@synchronized
+    /** Once per app start: working files and half saved videos that no entry needs. */
+    private fun cleanUp(context: Context, records: List<DownloadRecord>) {
         PendingSaves.cleanUp(context, records)
         val ids = records.mapTo(HashSet()) { it.id }
         val leftovers = java.io.File(context.filesDir, "temp_downloads").listFiles().orEmpty()

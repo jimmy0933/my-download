@@ -30,10 +30,14 @@ internal object BrightFrame {
 
     fun isBlack(b: Bitmap): Boolean = isBlack(sample(b))
 
+    /** A frame that fits in 480 x 480: a full 4K picture takes over 30 MB of memory. */
+    private fun small(retriever: MediaMetadataRetriever, at: Long, option: Int): Bitmap? =
+        runCatching { retriever.getScaledFrameAtTime(at, option, 480, 480) }.getOrNull()
+
     /** The usual frame at 1 s; when that is black, the first clear one further on (else the brightest). */
     fun from(retriever: MediaMetadataRetriever): Bitmap? {
         val sync = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-        val first = retriever.getFrameAtTime(1_000_000L, sync) ?: retriever.frameAtTime
+        val first = small(retriever, 1_000_000L, sync) ?: retriever.frameAtTime
         if (first != null && !isBlack(first)) return first
         val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull() ?: 0L
@@ -42,7 +46,7 @@ internal object BrightFrame {
         for (percent in intArrayOf(10, 25, 45, 65, 85)) {
             val at = duration * percent / 100L
             if (at <= 1_000L) continue
-            val frame = retriever.getFrameAtTime(at * 1_000L, sync) ?: continue
+            val frame = small(retriever, at * 1_000L, sync) ?: continue
             val pixels = sample(frame)
             if (!isBlack(pixels)) return frame
             val light = brightness(pixels)
@@ -101,7 +105,7 @@ internal object BrightFrame {
             try {
                 file.outputStream().use { it.write(init); it.write(bytes(part, userAgent)) }
                 retriever.setDataSource(file.path)
-                val frame = retriever.frameAtTime
+                val frame = small(retriever, -1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: retriever.frameAtTime
                 if (frame != null && !isBlack(frame)) return frame
             } catch (_: Exception) {
                 // Try the next piece.

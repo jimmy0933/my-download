@@ -37,7 +37,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
@@ -91,9 +94,14 @@ fun DownloadSettingsScreen(
     var knowledgeText by remember { mutableStateOf("") }
     var logText by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            val all = DownloadStore.read(context)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            DownloadStore.changes.collect {
+            val (all, eligible) = withContext(Dispatchers.IO) {
+                val list = DownloadStore.read(context)
+                list to list.filter { it.isMp4RepairCandidate() }.take(60)
+            }
             val previous = all.firstOrNull { it.id == selectedRepairId }
             if (previous != null &&
                 previous.repairProgress == 100 &&
@@ -101,7 +109,6 @@ fun DownloadSettingsScreen(
                 !previous.isMp4RepairCandidate()) {
                 repairResult = previous.title + "：" + previous.repairStatus
             }
-            val eligible = all.filter { it.isMp4RepairCandidate() }.take(60)
             repairOptions = eligible
             val cleaningUp = previous?.repairStatus?.contains("正在清理舊影片") == true &&
                 previous.repairProgress < 100
@@ -109,6 +116,7 @@ fun DownloadSettingsScreen(
                 selectedRepairId = eligible.firstOrNull()?.id ?: -1L
             }
             delay(900L)
+            }
         }
     }
     val selectedRepair = repairOptions.firstOrNull { it.id == selectedRepairId }

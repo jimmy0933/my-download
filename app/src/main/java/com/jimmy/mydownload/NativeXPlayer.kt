@@ -97,6 +97,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -132,6 +133,12 @@ internal object NativePlayerCache {
         }.onFailure { AppLog.log("原生播放", "快取無法使用 " + (it.message ?: "")) }
             .getOrNull().also { cache = it }
     }
+}
+
+/** Sleeps, without waking up in between, while the app is in the background. */
+internal suspend fun Lifecycle.untilStarted() {
+    if (!currentState.isAtLeast(Lifecycle.State.STARTED))
+        currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
 }
 
 /** Where each clip was left this session (by stream URL), to continue from there. */
@@ -449,12 +456,9 @@ fun NativeXPlayer(
         }
         // Never start (or judge "no picture") while the app is in the background.
         suspend fun untilOnScreen(): Boolean {
-            var waited = false
-            while (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                waited = true
-                delay(300L)
-            }
-            return waited
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return false
+            lifecycleOwner.lifecycle.untilStarted()
+            return true
         }
         fun start(video: String, audio: String?) {
             player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
@@ -504,6 +508,7 @@ fun NativeXPlayer(
     }
     LaunchedEffect(player, stream) {
         while (isActive) {
+            lifecycleOwner.lifecycle.untilStarted()
             // While scrubbing, the finger decides the shown time, not the lagging player.
             if (!scrubber.active) currentMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L } ?: 0L

@@ -22,8 +22,8 @@ internal object PendingSaves {
     }
 
     /**
-     * The video is complete and in the history, or deleted. Call it BEFORE deleting what the
-     * video was made from: a noted video can always be made again.
+     * The video is complete and in the history, or deleted. Call it after
+     * [DownloadStore.flush] and BEFORE deleting what the video was made from: a noted video can always be made again.
      */
     @Synchronized fun done(context: Context, uri: String) {
         val all = read(context)

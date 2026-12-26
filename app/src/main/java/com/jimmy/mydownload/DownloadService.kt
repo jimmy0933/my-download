@@ -872,7 +872,6 @@ class DownloadService : Service() {
             partial.delete()
             audioFile(item.id).delete()
             finish(item, mp4, "mp4", "video/mp4", audioNote)
-            mp4.delete()
         } else {
             mp4.delete()
             try {
@@ -891,14 +890,14 @@ class DownloadService : Service() {
             val note = (if (audio != null) "音訊合併失敗，影片可能沒有聲音。" else "") +
                 "MP4 整理無法完成，已保留原始串流。" +
                 (remuxFailure?.message?.let { "原因：" + it.take(140) } ?: "")
-            finish(item, partial, extension, kind, note)
-            audioFile(item.id).delete()
+            if (finish(item, partial, extension, kind, note)) audioFile(item.id).delete()
         }
     }
 
+    /** False: saved, but the history is not on disk yet, so the working files are kept. */
     private suspend fun finish(
         item: DownloadRecord, file: File, ext: String, mime: String, note: String = ""
-    ) {
+    ): Boolean {
         coroutineContext.ensureActive()
         progress(item, "正在儲存影片", 98)
         val uri = saveVideo(item, file, ext, mime)
@@ -911,9 +910,13 @@ class DownloadService : Service() {
                 error = note, bytes = file.length(), checkpoint = 0,
                 readyToFinalize = false, savedExtension = ext)
         }
-        PendingSaves.done(this, uri) // before the source is deleted
-        file.delete()
+        val recorded = DownloadStore.flush(this)
+        if (recorded) {
+            PendingSaves.done(this, uri) // before the source is deleted
+            file.delete()
+        }
         notifyDone(item)
+        return recorded
     }
 
     private suspend fun saveVideo(
@@ -1129,11 +1132,12 @@ class DownloadService : Service() {
                 if (runCatching { deleteSavedVideo(savedUri) }.getOrDefault(false)) PendingSaves.done(this, newUri)
                 throw IOException("無法更新修復紀錄，舊影片保留")
             }
-            PendingSaves.done(this, newUri) // before the old video is deleted
+            val recorded = DownloadStore.flush(this)
+            if (recorded) PendingSaves.done(this, newUri) // before the old video is deleted
 
             // The new MP4 is verified and is now the active record. Only now
             // delete the old SAF/MediaStore file; failure is visible and retryable.
-            val originalDeleted = newUri != original &&
+            val originalDeleted = recorded && newUri != original &&
                 runCatching { deleteSavedVideo(originalUri) }.getOrDefault(false)
             DownloadStore.patch(this, item.id) { record ->
                 record.copy(

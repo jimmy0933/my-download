@@ -24,7 +24,7 @@ import java.io.File
 
 /**
  * Preview pictures for 我的收藏: X's poster image when known, otherwise one frame taken
- * from the mp4. Kept small on disk (cacheDir/fav_thumbs) and in memory.
+ * from the mp4. Kept small on disk ([ThumbFiles]) and in memory.
  */
 internal object FavoriteThumbs {
     private val memory = android.util.LruCache<String, ImageBitmap>(80)
@@ -50,11 +50,10 @@ internal object FavoriteThumbs {
     fun load(context: Context, f: Favorite, userAgent: String): ImageBitmap? {
         val key = key(f)
         memory.get(key)?.let { return it }
-        val dir = File(context.cacheDir, "fav_thumbs2").apply { mkdirs() }
-        val file = File(dir, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".jpg")
+        val file = ThumbFiles.favorite(context, f)
         // Present: the clip has no brighter picture, do not search again.
-        val searched = File(dir, file.name + ".dark")
-        val saved = if (file.isFile) BitmapFactory.decodeFile(file.path) else null
+        val searched = File(file.path + ".dark")
+        val saved = ThumbFiles.load(file)
         if (saved != null && (searched.exists() || !BrightFrame.isBlack(saved))) {
             return saved.asImageBitmap().also { memory.put(key, it) }
         }
@@ -63,12 +62,12 @@ internal object FavoriteThumbs {
             // The clip opens with a black screen, and so does X's cover: look further in.
             val better = brighter(context, f, userAgent)
             if (better != null) {
-                if (BrightFrame.isBlack(better)) runCatching { searched.createNewFile() }
+                if (BrightFrame.isBlack(better)) runCatching { file.parentFile?.mkdirs(); searched.createNewFile() }
                 bitmap = better
             }
         }
         val scaled = scale(bitmap ?: return null)
-        runCatching { file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) } }
+        ThumbFiles.save(file, scaled)
         return scaled.asImageBitmap().also { memory.put(key, it) }
     }
 

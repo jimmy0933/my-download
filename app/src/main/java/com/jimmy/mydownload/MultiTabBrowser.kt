@@ -2007,11 +2007,7 @@ fun MultiTabBrowser(
         var infoBurst = 0
         while (visible) {
             // App in the background: no page scans (battery, and memory pressure there).
-            if (!lifecycleOwner.lifecycle.currentState
-                    .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-                delay(950L)
-                continue
-            }
+            lifecycleOwner.lifecycle.untilStarted()
             val heavyTick = tick++ % 5 == 0
             val browser = currentWebView()
             if (browser != null && selected.url != BrowserAddress.BLANK_TAB &&
