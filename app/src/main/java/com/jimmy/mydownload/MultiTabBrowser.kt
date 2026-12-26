@@ -22,20 +22,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,6 +59,12 @@ import kotlin.math.roundToInt
 
 /** [openRequest] value that reloads the current page instead of opening a path. */
 internal const val RELOAD_REQUEST = "::reload"
+
+/** Pause what plays; silent previews go on when the app is back, sound waits for a tap. */
+private const val PAGE_PAUSE_SCRIPT = "(function(){var l=[];document.querySelectorAll('video,audio').forEach(function(v){" +
+    "if(!v.paused){if(v.muted)l.push(v);try{v.pause()}catch(e){}}});window.__mdPaused=l;})()"
+private const val PAGE_RESUME_SCRIPT = "(function(){var l=window.__mdPaused||[];window.__mdPaused=[];l.forEach(function(v){" +
+    "if(v.isConnected&&v.muted){var p=v.play();if(p&&p.catch)p.catch(function(){});}});})()"
 
 private class TabViewState(record: BrowserTabRecord) {
     val id: String = record.id
@@ -197,7 +195,6 @@ fun MultiTabBrowser(
     var viewportWidth by remember { mutableIntStateOf(0) }
     var viewportHeight by remember { mutableIntStateOf(0) }
     var videoElements by remember { mutableStateOf(VisibleVideos()) }
-    var showTabs by remember { mutableStateOf(false) }
     var discoveryMessage by remember { mutableStateOf("") }
 
     fun saveSession() {
@@ -648,6 +645,7 @@ fun MultiTabBrowser(
             (isOrderedListUrl(parent.url) || XMediaNavigation.isProfile(parent.url))
     }
 
+    var listDeadEnds by remember(context) { mutableIntStateOf(0) }
     val lastListStep = remember(context) { LongArray(1) }
 
     /** Swipe in a viewer tab: show the previous/next video of the list tab underneath. */
@@ -700,6 +698,7 @@ fun MultiTabBrowser(
                     Toast.LENGTH_SHORT
                 ).show()
                 lastListStep[0] = 0L
+                listDeadEnds++
                 return@evaluateJavascript
             }
             // The list was woken up to load more: back to sleep (it kept running behind
@@ -846,7 +845,7 @@ fun MultiTabBrowser(
             }
             if (button == null) {
                 Toast.makeText(context, "找不到 X 的" + (if (which == "like") "喜歡" else "書籤") +
-                    "按鈕，請點地球鈕切回網頁操作", Toast.LENGTH_SHORT).show()
+                    "按鈕，請稍後再試", Toast.LENGTH_SHORT).show()
                 return@refreshNativeActions
             }
             val dpr = json.optDouble("dpr", 1.0)
@@ -1867,6 +1866,24 @@ fun MultiTabBrowser(
         }
     }
 
+    // App in the background: the pages stop, sound and video included.
+    val onScreen by rememberUpdatedState(visible)
+    DisposableEffect(lifecycleOwner, webViews) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) webViews.values.forEach {
+                it.evaluateJavascript(PAGE_PAUSE_SCRIPT, null)
+                it.onPause()
+            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_START && onScreen) {
+                webViews[activeId]?.let {
+                    it.onResume()
+                    it.evaluateJavascript(PAGE_RESUME_SCRIPT, null)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(selected.id, visible, webRevision) {
         if (visible) {
             val active = webViews[selected.id] ?: createWebView(selected).also {
@@ -2328,7 +2345,10 @@ fun MultiTabBrowser(
                             if (followsList(nativeTab)) stepListVideo(nativeTab, dir)
                             else stepXFeed(nativeTab, dir)
                             pollNativeStream(nativeTab, dir = dir)
-                        }
+                            true
+                        },
+                        pageBehind = true,
+                        deadEnds = listDeadEnds
                     )
                     // Once this clip has started, get the next one ready.
                     LaunchedEffect(nativeEntry.pageUrl, selected.url) {
@@ -2536,73 +2556,6 @@ fun MultiTabBrowser(
                     onFullscreen = { setVideoFullscreen(!browserVideoFullscreen) },
                     onManager = { currentDownloads() }
                 )
-            }
-        }
-    }
-
-    if (showTabs) {
-        ModalBottomSheet(
-            onDismissRequest = { showTabs = false },
-            containerColor = BrowserPanel
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "分頁 (" + tabs.size + ")",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Button(onClick = {
-                        addTab()?.let { showTabs = false }
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(Modifier.width(5.dp))
-                        Text("新增")
-                    }
-                }
-                LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 490.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    items(tabs, key = { it.id }) { tab ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (activeId == tab.id) Color(0xFF2F3336)
-                                    else Color(0xFF2F3336)
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                Modifier.weight(1f).clickable {
-                                    selectTab(tab)
-                                    showTabs = false
-                                }.padding(13.dp)
-                            ) {
-                                Text(
-                                    tab.title.ifBlank { BrowserAddress.displayName(tab.url) },
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    tab.url,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF8B98A5),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { closeTab(tab.id) }) {
-                                Icon(Icons.Default.Close, "關閉分頁")
-                            }
-                        }
-                    }
-                }
             }
         }
     }

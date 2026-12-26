@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.FileOutputStream
@@ -71,6 +72,8 @@ class DownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<Long, Job>()
+    /** Three at a time; the others wait their turn. */
+    private val slots = Semaphore(3)
     private val restartAfterStop = ConcurrentHashMap<Long, String>()
     // stopSelf(id) is ignored when a newer start is already on its way; plain stopSelf()
     // killed a download that was added just as the previous one finished.
@@ -94,7 +97,7 @@ class DownloadService : Service() {
             restartAfterStop.remove(id)
             jobs[id]?.cancel()
             DownloadStore.patch(this, id) { record ->
-                if (record.status == "完成") record.copy(repairStatus = "已暫停修復")
+                if (record.status == "完成") pausedRepair(record)
                 else record.copy(status = "已暫停")
             }
             if (jobs.isEmpty()) stopSelf(lastStartId)
@@ -134,8 +137,19 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            var hasSlot = false
             try {
                 val record = DownloadStore.get(this@DownloadService, id) ?: return@launch
+                if (!slots.tryAcquire()) {
+                    DownloadStore.patch(this@DownloadService, id) {
+                        if (repairRequest) it.copy(repairStatus = "等待其他下載完成", repairProgress = 1)
+                        else it.copy(status = "排隊中", error = "")
+                    }
+                    // Paused while the line above was written: keep that state.
+                    coroutineContext.ensureActive()
+                    slots.acquire()
+                }
+                hasSlot = true
                 AppLog.log(
                     if (repairRequest) "修復" else "下載",
                     "開始 任務=" + id % 100000 + " kind=" + record.kind + " 畫質=" + record.label +
@@ -169,6 +183,7 @@ class DownloadService : Service() {
                     ) else it.copy(status = "失敗", error = reason ?: "下載中斷")
                 }
             } finally {
+                if (hasSlot) slots.release()
                 jobs.remove(id)
                 if (DownloadStore.get(this@DownloadService, id) == null) {
                     // Deleted from the list while this was still writing.
@@ -187,6 +202,12 @@ class DownloadService : Service() {
         if (jobs.putIfAbsent(id, job) == null) job.start()
         return START_NOT_STICKY
     }
+
+    /** A finished entry: only a repair that is really under way can be paused. */
+    private fun pausedRepair(record: DownloadRecord): DownloadRecord =
+        if (record.repairProgress in 1..99 && !record.repairStatus.contains("修復完成"))
+            record.copy(repairStatus = "已暫停修復", repairProgress = 0)
+        else record
 
     /** Keeps the CPU on while downloading with the screen off (released with the service). */
     private fun keepAwake() {
@@ -212,7 +233,7 @@ class DownloadService : Service() {
             restartAfterStop.remove(id)
             jobs[id]?.cancel()
             DownloadStore.patch(this, id) { record ->
-                if (record.status == "完成") record.copy(repairStatus = "已暫停修復")
+                if (record.status == "完成") pausedRepair(record)
                 else record.copy(status = "已暫停",
                     error = "系統限制背景下載時間，已暫停；請按「繼續」")
             }
@@ -268,7 +289,7 @@ class DownloadService : Service() {
     ) {
         // A paused/cancelled job must not overwrite the "paused" state.
         if (jobs[item.id]?.isActive != true) return
-        DownloadStore.patch(this, item.id) {
+        DownloadStore.patchProgress(this, item.id) {
             it.copy(status = status, progress = pct,
                 bytes = bytes ?: it.bytes, checkpoint = checkpoint ?: it.checkpoint, error = "")
         }
@@ -319,7 +340,6 @@ class DownloadService : Service() {
                 if (response.code == 416) {
                     val total = Mp4Ranges.totalFor416(response.header("Content-Range"))
                     if (total != null && total == current && partial.isFile) {
-                        verifyMp4Downloaded(partial)
                         finished = true
                     } else {
                         restart = true
@@ -329,19 +349,19 @@ class DownloadService : Service() {
                         val detail = if (response.code == 401 || response.code == 403)
                             "（X 影片可能已過期或站方不允許直接下載，請回到貼文播放後重新偵測）"
                         else ""
-                        throw IOException("MP4 來源 HTTP " + response.code + detail)
+                        throw HttpStatusException(response.code, "MP4 來源 HTTP " + response.code + detail)
                     }
                     val mime = response.header("Content-Type").orEmpty().lowercase()
                     if (mime.contains("text/html") || mime.contains("application/json")) {
-                        throw IOException("下載網址回傳網頁而不是 MP4 影片")
+                        throw WrongSourceException("下載網址回傳網頁而不是 MP4 影片")
                     }
                     val range = if (response.code == 206)
                         Mp4Ranges.parse(response.header("Content-Range")) else null
                     if (response.code == 206 && range == null) {
-                        throw IOException("影片伺服器沒有提供完整的 Content-Range，無法確保下載完整")
+                        throw WrongSourceException("影片伺服器沒有提供完整的 Content-Range，無法確保下載完整")
                     }
                     if (range != null && range.start != current) {
-                        throw IOException("影片伺服器的續傳位置不一致：" +
+                        throw WrongSourceException("影片伺服器的續傳位置不一致：" +
                             range.start + " / " + current)
                     }
                     val append = current > 0L && response.code == 206
@@ -388,12 +408,12 @@ class DownloadService : Service() {
                                 fetched + " / " + range.length)
                         }
                         if (total != null && current > total) {
-                            throw IOException("MP4 接收資料超過影片總大小")
+                            throw WrongSourceException("MP4 接收資料超過影片總大小")
                         }
                         if (total != null && current == total) {
                             finished = true
                         } else if (fetched < 1024L) {
-                            throw IOException("伺服器只回傳 " + fetched +
+                            throw WrongSourceException("伺服器只回傳 " + fetched +
                                 " bytes，無法取得完整影片")
                         }
                     } else {
@@ -405,15 +425,16 @@ class DownloadService : Service() {
                 }
             } } catch (e: IOException) {
                 coroutineContext.ensureActive()
-                // Connection drops (timeout, reset, no route...) are subclasses; our own
-                // checks and a full disk are plain IOExceptions and must stop the download.
-                if (e.javaClass == IOException::class.java) throw e
+                // An answer that will be the same next time; everything else may be a drop
+                // (OkHttp reports some of them as a plain IOException).
+                if (e is WrongSourceException) throw e
                 current = if (partial.isFile) partial.length() else 0L
                 if (current > droppedAt) drops = 0
                 droppedAt = current
-                if (++drops > 5) throw e
+                val wait = SegmentRetry.delayMs(++drops, (e as? HttpStatusException)?.code, e.message) ?: throw e
                 AppLog.log("下載", "連線中斷，續傳第 " + drops + " 次 " + e.javaClass.simpleName)
-                kotlinx.coroutines.delay(drops * 2_000L)
+                reportStatus(item, "連線中斷，自動重試中")
+                kotlinx.coroutines.delay(wait)
                 continue
             }
 
@@ -461,7 +482,13 @@ class DownloadService : Service() {
         }
         verifyMp4(partial)
     }
-    private class HttpStatusException(val code: Int) : IOException("片段 HTTP $code")
+
+    private class HttpStatusException(
+        val code: Int, message: String = "片段 HTTP $code"
+    ) : IOException(message)
+
+    /** The source answered, but not with something that can be downloaded. */
+    private class WrongSourceException(message: String) : IOException(message)
 
     /** Appends one HLS part to [target]; rides out a dropped connection for about two minutes. */
     private suspend fun appendSegment(
@@ -970,7 +997,7 @@ class DownloadService : Service() {
 
     private fun repairProgress(item: DownloadRecord, stage: String, percent: Int) {
         if (jobs[item.id]?.isActive != true) return
-        DownloadStore.patch(this, item.id) {
+        DownloadStore.patchProgress(this, item.id) {
             it.copy(repairStatus = stage, repairProgress = percent.coerceIn(0, 100))
         }
         getSystemService(NotificationManager::class.java)

@@ -97,30 +97,44 @@ object DownloadStore {
         put("audioUrl", item.audioUrl)
     }
 
-    // Progress updates hit read()+write() many times a second; parsing up to 200
-    // records each time was a major source of lag. Cache by the raw JSON text.
-    private var cachedRaw: String? = null
-    private var cachedList: List<DownloadRecord> = emptyList()
+    /** Finished entries kept in the list; unfinished ones are never dropped. */
+    internal const val MAX_FINISHED = 1_000
+    private const val PROGRESS_SAVE_MS = 2_000L
+
+    // The list in memory is the truth once loaded: progress updates come many times a
+    // second, and reading or writing the whole history each time was a major source of lag.
+    private var cachedList: List<DownloadRecord>? = null
+    private var lastWriteAt = 0L
+    /** The saved history could not be read completely: do not judge files by it. */
+    private var incomplete = false
 
     fun read(context: Context): List<DownloadRecord> = synchronized(lock) {
+        cachedList?.let { return@synchronized it }
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getString(KEY, "[]") ?: "[]"
-        if (raw == cachedRaw) return@synchronized cachedList
-        val json = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        val json = runCatching { JSONArray(raw) }.getOrElse { incomplete = true; JSONArray() }
         val list = (0 until json.length()).mapNotNull { index ->
             runCatching { fromJson(json.getJSONObject(index)) }.getOrNull()
         }
-        cachedRaw = raw
+        if (list.size != json.length()) incomplete = true
         cachedList = list
         list
     }
 
+    /** Newest first: drops only the oldest finished entries beyond [max]. */
+    internal fun trimmed(items: List<DownloadRecord>, max: Int = MAX_FINISHED): List<DownloadRecord> {
+        if (items.size <= max) return items
+        var finished = 0
+        return items.filter { it.status != "完成" || ++finished <= max }
+    }
+
     private fun write(context: Context, items: List<DownloadRecord>) {
+        val kept = trimmed(items)
+        cachedList = kept
+        lastWriteAt = android.os.SystemClock.elapsedRealtime()
         val array = JSONArray()
-        items.take(200).forEach { array.put(toJson(it)) }
+        kept.forEach { array.put(toJson(it)) }
         val raw = array.toString()
-        cachedRaw = raw
-        cachedList = items.take(200)
         // apply(): in-memory state updates at once; disk write is asynchronous.
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putString(KEY, raw).apply()
@@ -161,7 +175,33 @@ object DownloadStore {
         }
     }
 
+    /**
+     * For progress numbers: seen at once, saved every other second. When the app is ended in
+     * between, the last seconds are simply fetched again.
+     */
+    fun patchProgress(context: Context, id: Long, change: (DownloadRecord) -> DownloadRecord) = synchronized(lock) {
+        if (android.os.SystemClock.elapsedRealtime() - lastWriteAt >= PROGRESS_SAVE_MS) patch(context, id, change)
+        else cachedList = read(context).map { if (it.id == id) change(it) else it }
+    }
+
     @Volatile private var interruptedChecked = false
+
+    /** What an entry left by an ended app really is; the same object when nothing was running. */
+    internal fun afterInterruption(it: DownloadRecord): DownloadRecord = when {
+        it.status !in setOf("完成", "失敗", "已暫停", "待儲存") ->
+            it.copy(status = "已暫停", error = "上次下載被系統中斷，請按「繼續」")
+        it.repairProgress !in 1..99 -> it
+        // The repaired file was already in place; only the old one may be left.
+        it.repairStatus.contains("修復完成") ->
+            it.copy(repairStatus = "MP4 修復完成，但舊影片可能還在", repairProgress = 100)
+        else -> it.copy(repairStatus = "上次修復被系統中斷，請重新開始", repairProgress = 0)
+    }
+
+    /** Working files that belong to no entry, and those of a repair (which always starts over). */
+    internal fun isLeftover(name: String, ids: Set<Long>): Boolean {
+        val id = name.substringBefore('.').toLongOrNull() ?: return false
+        return id !in ids || name.contains(".repair-source.") || name.endsWith(".repair.mp4")
+    }
 
     /**
      * Once per app start: nothing can be running yet, so entries still marked as running
@@ -171,12 +211,17 @@ object DownloadStore {
         if (interruptedChecked) return@synchronized
         interruptedChecked = true
         val records = read(context)
-        val stopped = setOf("完成", "失敗", "已暫停", "待儲存")
-        if (records.none { it.status !in stopped }) return@synchronized
-        write(context, records.map {
-            if (it.status in stopped) it
-            else it.copy(status = "已暫停", error = "上次下載被系統中斷，請按「繼續」")
-        })
+        val checked = records.map(::afterInterruption)
+        if (checked != records) write(context, checked)
+        if (incomplete) return@synchronized
+        val ids = records.mapTo(HashSet()) { it.id }
+        val leftovers = java.io.File(context.filesDir, "temp_downloads").listFiles().orEmpty()
+            .filter { it.isFile && isLeftover(it.name, ids) }
+        if (leftovers.isNotEmpty()) {
+            val size = leftovers.sumOf { it.length() }
+            leftovers.forEach { it.delete() }
+            AppLog.log("下載", "清除無主暫存檔 " + leftovers.size + " 個 " + Mp4Ranges.label(size))
+        }
     }
 
     /**

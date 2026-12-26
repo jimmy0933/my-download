@@ -248,10 +248,15 @@ fun NativeXPlayer(
     onBookmark: () -> Unit = {},
     avatarUrl: String? = null,
     onAvatar: () -> Unit = {},
-    onSwipe: (Int) -> Unit,
+    /** False: there is nothing that way, stay on this clip. */
+    onSwipe: (Int) -> Boolean,
     onFailed: () -> Unit = {},
     /** Clips the user will likely swipe to next: their first MB are fetched ahead of time. */
-    prefetch: List<String> = emptyList()
+    prefetch: List<String> = emptyList(),
+    /** X's page is loaded underneath; a clip starting there can take the sound away. */
+    pageBehind: Boolean = false,
+    /** Counts swipes that turned out to lead nowhere: this clip comes back at once. */
+    deadEnds: Int = 0
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -275,7 +280,16 @@ fun NativeXPlayer(
             .setBufferDurationsMs(15_000, 50_000, 600, 1_500)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        ExoPlayer.Builder(context).setLoadControl(loadControl).build().apply {
+        ExoPlayer.Builder(context).setLoadControl(loadControl)
+            // Other apps' sound stops while a clip plays, a call pauses the clip, and so does
+            // unplugging the headphones.
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                true)
+            .setHandleAudioBecomingNoisy(true)
+            .build().apply {
             repeatMode = Player.REPEAT_MODE_ONE
             playWhenReady = true
         }
@@ -285,6 +299,11 @@ fun NativeXPlayer(
     var errorText by remember { mutableStateOf("") }
     // Counts rendered first frames; the black-screen watchdog compares against it.
     var frames by remember { mutableIntStateOf(0) }
+    val clipStartedAt = remember { longArrayOf(0L) }
+    val soundTakenBack = remember { intArrayOf(0) }
+    val swipeBack = remember { arrayOfNulls<Job>(1) }
+    val playedBeforeSwipe = remember { booleanArrayOf(false) }
+    val coversPage by rememberUpdatedState(pageBehind)
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             private var retries = 0
@@ -308,6 +327,22 @@ fun NativeXPlayer(
                 }
                 errorText = if (network) "網路不穩，點畫面中間重試" else "這支影片無法播放，上下滑換下一支"
                 failed()
+            }
+            // X's page, still loading underneath, may start its own copy of the clip with
+            // sound before it is silenced; that is not another app: carry on.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) return
+                val early = android.os.SystemClock.elapsedRealtime() - clipStartedAt[0] < 12_000L
+                val again = coversPage && early && soundTakenBack[0] < 2
+                AppLog.log("原生播放", "聲音被其他播放取走" + (if (again) "（網頁），繼續播放" else "，暫停"))
+                if (!again) return
+                soundTakenBack[0]++
+                val clip = currentStream
+                scope.launch {
+                    delay(400L)
+                    if (currentStream === clip && !isLoading && !player.playWhenReady &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) player.play()
+                }
             }
             // A picture arrived (e.g. slow network, or the fallback worked): no error to show.
             override fun onRenderedFirstFrame() { frames++; errorText = "" }
@@ -351,8 +386,9 @@ fun NativeXPlayer(
     var playing by remember { mutableStateOf(true) }
     // Keep the screen on while a clip plays (it used to dim during long videos).
     val hostView = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(hostView, playing) {
-        hostView.keepScreenOn = playing
+    val keepOn = playing && errorText.isEmpty()
+    DisposableEffect(hostView, keepOn) {
+        hostView.keepScreenOn = keepOn
         onDispose { hostView.keepScreenOn = false }
     }
     var controlsVisible by remember(stream) { mutableStateOf(true) }
@@ -439,6 +475,8 @@ fun NativeXPlayer(
         errorText = ""
         val framesAtStart = frames
         untilOnScreen()
+        clipStartedAt[0] = android.os.SystemClock.elapsedRealtime()
+        soundTakenBack[0] = 0
         start(stream.video, stream.audio)
         // Black-screen watchdog: no picture after a few seconds -> the single-quality
         // variant (+ audio); still nothing -> back to X's own page player.
@@ -478,6 +516,18 @@ fun NativeXPlayer(
         if (controlsVisible) {
             delay(3_000L)
             controlsVisible = false
+        }
+    }
+    fun returnToClip() {
+        scope.launch { videoAlpha.animateTo(1f, tween(180)) }
+        scope.launch { dragY.animateTo(0f, tween(180)) }
+        if (playedBeforeSwipe[0] && lifecycleOwner.lifecycle.currentState
+                .isAtLeast(Lifecycle.State.RESUMED)) player.play()
+    }
+    LaunchedEffect(deadEnds) {
+        if (deadEnds > 0 && !isLoading && swipeBack[0]?.isActive == true) {
+            swipeBack[0]?.cancel()
+            returnToClip()
         }
     }
     LaunchedEffect(switchHint) {
@@ -567,25 +617,24 @@ fun NativeXPlayer(
                     abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
                     val direction = if (dy < 0) 1 else -1
-                    switched = true
-                    val wasPlaying = player.playWhenReady
-                    player.pause()
-                    switchHint = direction
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    swipe(direction)
+                    // A second swipe while the first one is still pending: keep what it noted.
+                    if (swipeBack[0]?.isActive != true) playedBeforeSwipe[0] = player.playWhenReady
                     val before = currentStream
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    // Nothing that way: the clip plays on and springs back.
+                    switched = swipe(direction)
+                    if (switched) {
+                        player.pause()
+                        switchHint = direction
+                    }
                     val height = size.height.toFloat()
-                    scope.launch {
+                    if (switched) swipeBack[0]?.cancel()
+                    if (switched) swipeBack[0] = scope.launch {
                         launch { videoAlpha.animateTo(0f, tween(160)) }
                         dragY.animateTo(-direction * height * .35f, tween(160))
                         // Nothing came (end of list...): bring the current clip back.
                         delay(2_500L)
-                        if (currentStream === before && !isLoading) {
-                            launch { videoAlpha.animateTo(1f, tween(180)) }
-                            dragY.animateTo(0f, tween(180))
-                            if (wasPlaying && lifecycleOwner.lifecycle.currentState
-                                    .isAtLeast(Lifecycle.State.RESUMED)) player.play()
-                        }
+                        if (currentStream === before && !isLoading) returnToClip()
                     }
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())

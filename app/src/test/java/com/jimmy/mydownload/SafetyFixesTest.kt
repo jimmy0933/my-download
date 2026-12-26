@@ -136,3 +136,49 @@ class RunCancellableTest {
         assertTrue(stoppedInTime)
     }
 }
+
+class DownloadHistoryTest {
+    private fun record(id: Long, status: String = "完成", repair: String = "", percent: Int = 0) = DownloadRecord(
+        id = id, title = "t", url = "u", referer = "r", kind = "hls", label = "l", uri = "content://x",
+        status = status, repairStatus = repair, repairProgress = percent)
+
+    @Test fun unfinishedDownloadsAreNeverDropped() {
+        val items = (1L..5L).map { record(it) } + record(6, "已暫停") + record(7)
+        assertEquals(listOf(1L, 2L, 3L, 6L), DownloadStore.trimmed(items, 3).map { it.id })
+        assertEquals(7, DownloadStore.trimmed(items, 7).size)
+    }
+
+    @Test fun aRepairCutOffCanBeStartedAgain() {
+        val cut = DownloadStore.afterInterruption(record(1, repair = "重新封裝 MP4", percent = 40))
+        assertEquals(0, cut.repairProgress)
+        assertTrue(cut.isMp4RepairCandidate())
+        val swapped = DownloadStore.afterInterruption(record(1, repair = "MP4 修復完成，正在清理舊影片", percent = 99))
+        assertEquals(100, swapped.repairProgress)
+        assertFalse(swapped.isMp4RepairCandidate())
+        assertEquals("已暫停", DownloadStore.afterInterruption(record(1, "下載中")).status)
+        val done = record(1)
+        assertTrue(DownloadStore.afterInterruption(done) === done)
+    }
+
+    @Test fun onlyOrphansAndRepairCopiesAreLeftovers() {
+        val ids = setOf(12L)
+        assertFalse(DownloadStore.isLeftover("12.part", ids))
+        assertFalse(DownloadStore.isLeftover("12.audio.part", ids))
+        assertFalse(DownloadStore.isLeftover("12.mp4", ids))
+        assertTrue(DownloadStore.isLeftover("12.repair.mp4", ids))
+        assertTrue(DownloadStore.isLeftover("12.repair-source.ts", ids))
+        assertTrue(DownloadStore.isLeftover("13.part", ids))
+        assertFalse(DownloadStore.isLeftover("notes.txt", ids))
+    }
+}
+
+class FavoriteSourcesTest {
+    @Test fun keepsTheNameAndEveryAddress() {
+        val base = "https://video.twimg.com/amplify_video/123456789"
+        val f = Favorite("123456789", "", "me", "", "$base/vid/avc1/720x1280/a.m3u8", "$base/aud/mp4a/128000/b.m3u8",
+            "$base/pl/m.m3u8", null, 0L)
+        val sources = favoriteSources(f, "me_123456789", "ua")
+        assertEquals(listOf(f.video, f.audio, f.fallbackVideo), sources.map { it.url })
+        assertTrue(sources.all { it.title == "me_123456789" && it.userAgent == "ua" })
+    }
+}

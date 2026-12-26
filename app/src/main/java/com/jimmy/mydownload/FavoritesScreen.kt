@@ -108,9 +108,11 @@ fun FavoritesScreen(
             prefetch = listOfNotNull(favorites.getOrNull(playing + 1)?.video, favorites.getOrNull(playing - 1)?.video),
             onSwipe = { dir ->
                 val next = playing + dir
-                if (next in favorites.indices) playing = next
+                val there = next in favorites.indices
+                if (there) playing = next
                 else Toast.makeText(context,
                     if (dir > 0) "已是最後一則收藏" else "已是第一則收藏", Toast.LENGTH_SHORT).show()
+                there
             }
         )
         return

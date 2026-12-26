@@ -118,6 +118,15 @@ private fun requestNotificationPermission(context: android.content.Context) {
     }
 }
 
+/** The addresses saved with a favourite, as input for the quality picker. */
+internal fun favoriteSources(f: Favorite, title: String, userAgent: String): List<StreamChoice> =
+    listOfNotNull(f.video, f.audio, f.fallbackVideo, f.fallbackAudio)
+        .filter { it.isNotBlank() }.distinct().mapNotNull { url ->
+            BrowserVideoDiscovery.kind(url)?.let {
+                StreamChoice(title, it.uppercase(), url, it, "https://x.com/", userAgent = userAgent)
+            }
+        }
+
 private fun startDownload(context: android.content.Context, stream: StreamChoice) {
     val item = DownloadStore.add(context, stream)
     try {
@@ -170,25 +179,39 @@ private fun storageIsPresent(context: android.content.Context, uri: Uri): Boolea
         }
 }
 
-private fun deleteVideo(context: android.content.Context, item: DownloadRecord) {
+private fun isGone(context: android.content.Context, uri: Uri): Boolean = runCatching {
+    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { false } ?: true
+}.getOrElse { it is java.io.FileNotFoundException || it is IllegalArgumentException }
+
+/** True when the file is deleted, or was not there any more. */
+private fun deleteFile(context: android.content.Context, uri: Uri): Boolean {
+    val deleted = try {
+        if (DocumentsContract.isDocumentUri(context, uri))
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
+        else context.contentResolver.delete(uri, null, null) > 0
+    } catch (e: SecurityException) {
+        AppLog.log("下載", "刪除影片被拒絕 " + e.javaClass.simpleName)
+        return false
+    } catch (e: Exception) {
+        false
+    }
+    return deleted || isGone(context, uri)
+}
+
+/** False: the video could not be deleted, so its entry is kept. */
+private fun deleteVideo(context: android.content.Context, item: DownloadRecord): Boolean {
     // Also a finished one: its MP4 may be under repair.
     if (item.status != "完成" || item.repairProgress in 1..99) {
         runCatching { DownloadService.pause(context, item.id) }
     }
-    listOf(item.uri, item.originalUri).filter { it.isNotBlank() }.distinct().forEach { path ->
-        runCatching {
-            val uri = Uri.parse(path)
-            if (DocumentsContract.isDocumentUri(context, uri)) {
-                DocumentsContract.deleteDocument(context.contentResolver, uri)
-            } else {
-                context.contentResolver.delete(uri, null, null)
-            }
-        }
-    }
+    val left = listOf(item.uri, item.originalUri).filter { it.isNotBlank() }.distinct()
+        .filterNot { deleteFile(context, Uri.parse(it)) }
+    if (left.isNotEmpty()) return false
     DownloadStore.remove(context, item.id)
     File(context.filesDir, "temp_downloads/" + item.id + ".part").delete()
     File(context.filesDir, "temp_downloads/" + item.id + ".mp4").delete()
     File(context.filesDir, "temp_downloads/" + item.id + ".audio.part").delete()
+    return true
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,6 +250,8 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
     var currentRequest by remember { mutableIntStateOf(0) }
     var downloads by remember { mutableStateOf<List<DownloadRecord>>(emptyList()) }
     var confirmDelete by remember { mutableStateOf<DownloadRecord?>(null) }
+    // Its file could not be deleted: offer to drop only the entry.
+    var deleteFailed by remember { mutableStateOf<DownloadRecord?>(null) }
     // Finished downloads whose file cannot be read right now (e.g. SD card taken out).
     var unreadable by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
@@ -340,19 +365,10 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
     /** Download the clip playing in 我的收藏 (saved stream, no X page needed). */
     fun downloadFavorite(f: Favorite) {
         val title = (if (f.handle.isNotBlank()) f.handle + "_" else "") + f.mediaId
-        val isHls = f.video.substringBefore('?').endsWith(".m3u8", true)
-        when {
-            !isHls -> showDownload(f.video)
-            f.audio.isNullOrBlank() -> showDownload(f.video)
-            else -> showDetectedChoices(listOfNotNull(
-                StreamChoice(title, "HLS", f.video, "hls", "https://x.com/", audioUrl = f.audio),
-                f.fallbackVideo?.takeIf { it != f.video }?.let { fb ->
-                    StreamChoice(title, "HLS（備用）", fb,
-                        if (fb.substringBefore('?').endsWith(".mp4", true)) "mp4" else "hls",
-                        "https://x.com/", audioUrl = f.fallbackAudio.orEmpty())
-                }
-            ))
-        }
+        // Every address known for the clip, sound included: the picker checks them, matches
+        // the sound to the picture and shows quality and size.
+        val sources = favoriteSources(f, title, defaultUserAgent)
+        if (sources.isEmpty()) showDownload(f.video) else showDetectedChoices(sources)
         AppLog.log("收藏", "下載我的收藏 " + f.mediaId)
     }
 
@@ -409,15 +425,7 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
         val (missing, absent) = withContext(Dispatchers.IO) {
             DownloadStore.read(context)
                 .filter { it.status == "完成" && it.uri.isNotBlank() }
-                .filter { record ->
-                    val uri = DownloadStore.contentUri(record) ?: return@filter false
-                    val gone = runCatching {
-                        context.contentResolver.openAssetFileDescriptor(uri, "r")
-                            ?.use { false } ?: true
-                    }.getOrElse { it is java.io.FileNotFoundException ||
-                        it is IllegalArgumentException }
-                    gone
-                }
+                .filter { record -> DownloadStore.contentUri(record)?.let { isGone(context, it) } == true }
                 .partition { record ->
                     val uri = DownloadStore.contentUri(record)
                     uri != null && runCatching { storageIsPresent(context, uri) }.getOrDefault(false)
@@ -425,7 +433,9 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
         }
         unreadable = absent.map { it.id }.toSet()
         if (missing.isNotEmpty()) {
-            missing.map { it.id }.forEach { DownloadStore.remove(context, it) }
+            // Not one whose repair put a new file in place meanwhile.
+            missing.filter { DownloadStore.get(context, it.id)?.uri == it.uri }
+                .forEach { DownloadStore.remove(context, it.id) }
             downloads = DownloadStore.read(context)
         }
     }
@@ -476,13 +486,39 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
                     TextButton(onClick = {
                         confirmDelete = null
                         // The newest state: it may have finished while the question was open.
-                        if (item.id in unreadable) DownloadStore.remove(context, item.id)
-                        else deleteVideo(context, DownloadStore.get(context, item.id) ?: item)
-                        downloads = DownloadStore.read(context)
+                        val entryOnly = item.id in unreadable
+                        scope.launch {
+                            val done = withContext(Dispatchers.IO) {
+                                if (entryOnly) { DownloadStore.remove(context, item.id); true }
+                                else deleteVideo(context, DownloadStore.get(context, item.id) ?: item)
+                            }
+                            if (!done) deleteFailed = item
+                            downloads = DownloadStore.read(context)
+                        }
                     }) { Text("刪除", color = Color(0xFFF4212E)) }
                 },
                 dismissButton = {
                     TextButton(onClick = { confirmDelete = null }) { Text("取消") }
+                }
+            )
+        }
+        deleteFailed?.let { item ->
+            AlertDialog(
+                onDismissRequest = { deleteFailed = null },
+                title = { Text("影片檔刪不掉") },
+                text = {
+                    Text(item.title + "\n\n可能是資料夾的授權失效了。要只移除這筆紀錄嗎？影片檔會留在手機裡，" +
+                        "可以用檔案管理員刪除。")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        deleteFailed = null
+                        DownloadStore.remove(context, item.id)
+                        downloads = DownloadStore.read(context)
+                    }) { Text("只移除紀錄", color = Color(0xFFF4212E)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteFailed = null }) { Text("保留") }
                 }
             )
         }
@@ -647,6 +683,7 @@ fun RootScreen(shared: String, notificationTap: Long?, onTapHandled: () -> Unit)
                                 else scope.launch {
                                     snackbar.showSnackbar(if (dir > 0) "已是最後一部" else "已是第一部")
                                 }
+                                next != null
                             },
                             onFailed = {
                                 scope.launch { snackbar.showSnackbar("無法播放這部影片") }
