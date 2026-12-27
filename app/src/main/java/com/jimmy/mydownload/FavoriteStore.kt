@@ -23,15 +23,33 @@ data class Favorite(
     val stream get() = NativeXStream(video, audio, fallbackVideo, fallbackAudio)
 }
 
+/** 我的收藏. */
+object FavoriteStore : ClipStore("favorites.json")
+
+/** 觀看書籤: where to go on in an author's videos. One place per author, like in a book. */
+object WatchBookmarks : ClipStore("watch_bookmarks.json") {
+    /** Returns whether this author already had a bookmark (it is moved here). */
+    @Synchronized
+    fun put(context: Context, clip: Favorite): Boolean {
+        val before = all(context)
+        val others = withoutAuthor(before, clip.handle)
+        save(context, listOf(clip) + others)
+        return others.size < before.size
+    }
+
+    internal fun withoutAuthor(list: List<Favorite>, handle: String): List<Favorite> =
+        list.filter { !it.handle.equals(handle, ignoreCase = true) }
+}
+
 /**
- * The app's own favourites, stored on the phone (filesDir/favorites.json), newest first.
+ * A list of clips stored on the phone (filesDir/[fileName]), newest first.
  * [version] changes on every edit so Compose screens re-read the list.
  */
-object FavoriteStore {
+open class ClipStore(private val fileName: String) {
     val version = mutableIntStateOf(0)
     private var cache: List<Favorite>? = null
 
-    private fun file(context: Context) = File(context.applicationContext.filesDir, "favorites.json")
+    private fun file(context: Context) = File(context.applicationContext.filesDir, fileName)
 
     /** The previous version of the file, used when the current one is missing or damaged. */
     private fun backup(context: Context) = File(file(context).path + ".bak")
@@ -121,7 +139,7 @@ object FavoriteStore {
 
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
 
-    private fun save(context: Context, list: List<Favorite>) {
+    protected fun save(context: Context, list: List<Favorite>) {
         cache = list
         ids = list.mapTo(HashSet()) { it.mediaId }
         version.intValue++

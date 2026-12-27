@@ -22,6 +22,20 @@ class XMediaNavigationTest {
         assertFalse(XMediaNavigation.isMediaViewer("$base/mediaviewerx"))
     }
 
+    @Test fun authorComesFromThePostAddress() {
+        org.junit.Assert.assertEquals("example", XMediaNavigation.authorOf("$base/mediaviewer"))
+        org.junit.Assert.assertEquals("", XMediaNavigation.authorOf("https://x.com/i/status/123456"))
+        org.junit.Assert.assertEquals("", XMediaNavigation.authorOf("https://x.com/example"))
+        org.junit.Assert.assertEquals("", XMediaNavigation.authorOf("https://other.example/a/status/1"))
+    }
+
+    @Test fun oneBookmarkPerAuthor() {
+        fun clip(id: String, handle: String) =
+            Favorite(id, "", handle, "", "v", null, null, null, 0L)
+        val left = WatchBookmarks.withoutAuthor(listOf(clip("1", "Some_One"), clip("2", "other")), "some_one")
+        org.junit.Assert.assertEquals(listOf("2"), left.map { it.mediaId })
+    }
+
     @Test
     fun profilePagesAreRecognised() {
         org.junit.Assert.assertTrue(XMediaNavigation.isProfile("https://x.com/some_one"))

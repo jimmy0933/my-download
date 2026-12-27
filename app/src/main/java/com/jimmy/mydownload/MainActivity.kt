@@ -113,7 +113,9 @@ class MainActivity : ComponentActivity() {
         Thread {
             val downloads = DownloadStore.read(app)
             val favorites = FavoriteStore.all(app)
-            ThumbFiles.trim(app, downloads, favorites)
+            // Both lists share the picture folder; an empty 我的收藏 may be an unreadable one.
+            ThumbFiles.trim(app, downloads,
+                if (favorites.isEmpty()) favorites else favorites + WatchBookmarks.all(app))
         }.start()
         if (savedInstanceState == null) readRequest(intent)
         setContent {
@@ -256,6 +258,8 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
     // A shared X post needs X's own page (its plain HTML holds no video): open it in the browser.
     var browserOpenRequest by remember { mutableStateOf(shared?.let(BrowserAddress::xPostPath)) }
     val openedWith = remember { arrayOf(shared) }
+    // A 觀看書籤 to go on from.
+    var browserResumeRequest by remember { mutableStateOf<Favorite?>(null) }
     var browserImportRequest by remember { mutableStateOf<String?>(null) }
 
     var selectedLink by remember { mutableStateOf<String?>(null) }
@@ -592,6 +596,8 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
                     onFavorites = { tab = 3 },
                     openRequest = browserOpenRequest,
                     onOpenHandled = { browserOpenRequest = null },
+                    resumeRequest = browserResumeRequest,
+                    onResumeHandled = { browserResumeRequest = null },
                     importRequest = browserImportRequest,
                     onImportHandled = { browserImportRequest = null }
                 )
@@ -615,6 +621,7 @@ fun RootScreen(shared: String?, onSharedHandled: () -> Unit, notificationTap: Lo
                     FavoritesScreen(
                         onPlaying = { playingFavorite = it },
                         onOpenProfile = { path -> browserOpenRequest = path; tab = 0 },
+                        onResume = { browserResumeRequest = it; tab = 0 },
                         onBack = { tab = 0 }
                     )
                 }

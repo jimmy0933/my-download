@@ -97,20 +97,9 @@ internal const val X_CLIP_ID_JS = "(function(a,x,y){var re=/(?:ext_tw_video|ampl
     "if(!hit&&x!=null&&r.width>0&&x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom)hit=m[1];});" +
     "var k=Object.keys(all);return hit||(k.length===1?k[0]:'');})"
 
-/** After a search that found nothing: the list back to where the current post is. */
-internal const val X_LIST_RETURN_JS =
-    "(function(){var p=window.__mdPos;if(p)window.scrollTo(0,p.top);})()"
-
-/** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
-/** [peek]: only look at what is loaded, without moving the list. [skip]: posts known to have no video. */
-internal fun xListNeighborScript(
-    currentId: String, dir: Int, first: Boolean, skip: List<String> = emptyList(), peek: Boolean = false
-): String = """
-(() => {
-  const cur='__ID__',dir=__DIR__,peek=__PEEK__,skip=new Set([__SKIP__]);
-  const hasVid=a=>!!a.querySelector('video,[data-testid="videoPlayer"],[data-testid="videoComponent"],'+
-    '[data-testid="playButton"],button[aria-label*="查看媒體"],button[aria-label*="View media" i]');
-  const info=a=>{
+/** JS: author and id of an article's own post (never those of a post quoted in it). */
+private val X_POST_INFO_JS = """
+a=>{
     for(const t of a.querySelectorAll('a[href*="/status/"] time')){
       const l=t.closest('a');
       if(!l||l.closest('[role="link"][tabindex]:not(a)'))continue;
@@ -124,7 +113,81 @@ internal fun xListNeighborScript(
       if(m)return {h:m[1],id:m[2]};
     }
     return null;
-  };
+  }
+""".trim()
+
+/** JS: a pinned post stands first whatever its age. */
+private const val X_POST_PINNED_JS = "(a=>{const s=a.querySelector('[data-testid=\"socialContext\"]');" +
+    "return !!s&&/置頂|置顶|釘選|钉选|pinned/i.test(s.textContent||'');})"
+
+/**
+ * 觀看書籤: moves an author's page (behind the player) down to post [postId]. Run again and
+ * again: every run looks at what X has rendered and scrolls on to the last post there, which
+ * makes X load more. Returns "found", "passed" (the post is gone; stopped where it would
+ * be), "end" (the page has no more posts) or how many posts were looked at so far.
+ */
+internal fun xListSeekScript(postId: String, handle: String, quiet: Boolean): String = """
+(() => {
+  const cur='__ID__',owner='__OWNER__'.toLowerCase();
+  if(__QUIET__)document.querySelectorAll('video').forEach(v=>{v.muted=true;try{v.pause()}catch(_){}});
+  const info=__INFO__;
+  const pinned=__PINNED__;
+  const older=(x,y)=>x.length!==y.length?x.length<y.length:x<y;
+  const root=document.scrollingElement||document.documentElement;
+  const items=Array.from(document.querySelectorAll('article'))
+    .map(a=>({a:a,i:info(a)})).filter(x=>x.i);
+  const hit=items.find(x=>x.i.id===cur);
+  let S=window.__mdSeek;
+  if(!S||S.id!==cur){
+    S=window.__mdSeek={id:cur,seen:{},n:0,run:0,top:0,had:-1,still:0,done:''};
+    // The page may stand further down already: look from the top.
+    if(!hit&&root.scrollTop>0){window.scrollTo(0,0);return '0';}
+  }
+  if(S.done)return S.done;
+  if(hit){
+    try{hit.a.scrollIntoView({block:'center'});}catch(_){}
+    window.__mdPos={id:cur,top:root.scrollTop};
+    return S.done='found';
+  }
+  for(const x of items){
+    if(S.seen[x.i.id])continue;
+    S.seen[x.i.id]=1;S.n++;
+    if(x.i.h.toLowerCase()!==owner||pinned(x.a))continue;
+    // One old post proves nothing: X shows the start of a thread above its newest reply.
+    if(older(x.i.id,cur)){
+      if(!S.run)S.top=root.scrollTop+x.a.getBoundingClientRect().top;
+      S.run++;
+    }else S.run=0;
+  }
+  const stop=()=>{window.scrollTo(0,Math.max(0,S.top-innerHeight/3));return S.done='passed';};
+  if(S.run>=4)return stop();
+  const last=items[items.length-1];
+  S.still=S.n===S.had?S.still+1:0;S.had=S.n;
+  if(S.still>=40)return S.run?stop():(S.done='end');
+  if(last)try{last.a.scrollIntoView({block:'start'});}catch(_){}
+  // X loads more when the end of the list comes near: a small nudge if it does not.
+  if(S.still%6===5)window.scrollBy(0,-innerHeight/2);
+  return ''+S.n;
+})()
+""".trimIndent().replace("__ID__", postId).replace("__OWNER__", handle)
+    .replace("__QUIET__", quiet.toString())
+    .replace("__INFO__", X_POST_INFO_JS).replace("__PINNED__", X_POST_PINNED_JS)
+
+/** After a search that found nothing: the list back to where the current post is. */
+internal const val X_LIST_RETURN_JS =
+    "(function(){var p=window.__mdPos;if(p)window.scrollTo(0,p.top);})()"
+
+/** Runs in the (paused, still loaded) list tab: the previous/next VIDEO post around __ID__. */
+/** [peek]: only look at what is loaded, without moving the list. [skip]: posts known to have no video. */
+internal fun xListNeighborScript(
+    currentId: String, dir: Int, first: Boolean, skip: List<String> = emptyList(), peek: Boolean = false
+): String = """
+(() => {
+  const cur='__ID__',dir=__DIR__,peek=__PEEK__,skip=new Set([__SKIP__]);
+  const hasVid=a=>!!a.querySelector('video,[data-testid="videoPlayer"],[data-testid="videoComponent"],'+
+    '[data-testid="playButton"],button[aria-label*="查看媒體"],button[aria-label*="View media" i]');
+  const info=__INFO__;
+  const pinned=__PINNED__;
   // There may be many posts without a video in between, and X removes posts that are far off
   // screen (the current one too), so remember what was already looked at while loading further.
   // [owner]: an author's page, only this author's own videos (no reposts, ads, pictures or
@@ -161,7 +224,7 @@ internal fun xListNeighborScript(
       todo=dir>0?items:items.slice().reverse();
       // The current post is no longer on the page: an author's posts are in time order.
       if(!Object.keys(W.seen).length)
-        todo=todo.filter(x=>dir>0?older(x.i.id,cur):older(cur,x.i.id));
+        todo=todo.filter(x=>!pinned(x.a)&&(dir>0?older(x.i.id,cur):older(cur,x.i.id)));
     }
     for(const x of todo){
       if(W.seen[x.i.id])continue;
@@ -190,6 +253,7 @@ internal fun xListNeighborScript(
   return step('');
 })()
 """.trimIndent().replace("__ID__", currentId).replace("__DIR__", dir.toString())
+    .replace("__INFO__", X_POST_INFO_JS).replace("__PINNED__", X_POST_PINNED_JS)
     .replace("__CLIP__", X_CLIP_ID_JS).replace("__FIRST__", first.toString())
     .replace("__PEEK__", peek.toString())
     .replace("__SKIP__", skip.joinToString(",") { "'" + it + "'" })

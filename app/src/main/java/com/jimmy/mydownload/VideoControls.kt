@@ -8,11 +8,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.filled.Collections
@@ -57,6 +59,9 @@ internal fun BoxScope.MovableVideoControls(
     /** null: nothing playing; else whether the clip on screen is in 我的收藏 (heart toggle). */
     favorite: Boolean? = null,
     onFavorite: () -> Unit = {},
+    /** null: no clip of an author on screen; else whether the author's 觀看書籤 is at this clip. */
+    bookmarked: Boolean? = null,
+    onBookmark: () -> Unit = {},
     onMove: (FloatingDownloadPosition) -> Unit,
     onMoveFinished: (FloatingDownloadPosition) -> Unit,
     onDownload: () -> Unit,
@@ -147,6 +152,16 @@ internal fun BoxScope.MovableVideoControls(
                     contentDescription = if (favorite) "移出我的收藏" else "加入我的收藏",
                     tint = if (favorite) Color(0xFFF91880) else Color(0xFFE7E9EA),
                     modifier = Modifier.size(26.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                )
+            }
+        }
+        if (bookmarked != null) {
+            IconButton(onClick = onBookmark, modifier = Modifier.size(46.dp)) {
+                Icon(
+                    if (bookmarked) Icons.Default.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                    contentDescription = if (bookmarked) "移除這裡的觀看書籤" else "在這裡加觀看書籤",
+                    tint = if (bookmarked) Color(0xFFFFC83D) else Color(0xFFE7E9EA),
+                    modifier = Modifier.size(26.dp)
                 )
             }
         }

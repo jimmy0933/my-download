@@ -112,6 +112,14 @@ private class TabViewState(record: BrowserTabRecord) {
     fun record() = BrowserTabRecord(id, url, title)
 }
 
+/** An author's page ([tabId]) being moved to a bookmarked post while [viewerId] plays it. */
+private class ListSeek(
+    val tabId: String, val viewerId: String, val postId: String, val handle: String, val url: String
+) {
+    /** A swipe made meanwhile: done once the place is found. */
+    var pendingDir = 0
+}
+
 /** A clip left for an author's profile, and that profile's place in the page history. */
 private data class ReturnPoint(val url: String, val historyIndex: Int)
 
@@ -135,6 +143,9 @@ fun MultiTabBrowser(
     /** An X path (e.g. "/handle") to open in the main tab, from 我的收藏. */
     openRequest: String? = null,
     onOpenHandled: () -> Unit = {},
+    /** A 觀看書籤: play its clip and go on in that author's videos from there. */
+    resumeRequest: Favorite? = null,
+    onResumeHandled: () -> Unit = {},
     /** "/i/history" or "/i/history/likes": import that X list into 我的收藏. */
     importRequest: String? = null,
     onImportHandled: () -> Unit = {}
@@ -644,6 +655,19 @@ fun MultiTabBrowser(
             (isOrderedListUrl(parent.url) || XMediaNavigation.isProfile(parent.url))
     }
 
+    // 觀看書籤: the author's page on its way to the bookmarked post, and the text shown meanwhile.
+    val listSeek = remember(context) { arrayOfNulls<ListSeek>(1) }
+    var seekStatus by remember(context) { mutableStateOf<String?>(null) }
+    val seekVisible by rememberUpdatedState(visible)
+
+    /** The list under this viewer is still being moved to the bookmark: swipe afterwards. */
+    fun waitsForSeek(tab: TabViewState, dir: Int): Boolean {
+        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id } ?: return false
+        seek.pendingDir = dir
+        Toast.makeText(context, "正在找書籤的位置，找到後自動換片", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     var listDeadEnds by remember(context) { mutableIntStateOf(0) }
     val lastListStep = remember(context) { LongArray(1) }
 
@@ -652,7 +676,7 @@ fun MultiTabBrowser(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastListStep[0] < 900L) return
         val parent = tab.parentTabId?.let { id -> tabs.firstOrNull { it.id == id } } ?: return
-        if (!followsList(tab)) return
+        if (!followsList(tab) || waitsForSeek(tab, dir)) return
         val ofAuthor = XMediaNavigation.isProfile(parent.url) && !isOrderedListUrl(parent.url)
         val parentWeb = webViews[parent.id]
         val viewerWeb = webViews[tab.id] ?: return
@@ -728,6 +752,7 @@ fun MultiTabBrowser(
      */
     fun prepareNextClip(tab: TabViewState, pageUrl: String, woken: Boolean = false, hops: Int = 0) {
         if (tab.id != activeId || tab.url != pageUrl || tab.webMode || !followsList(tab)) return
+        if (listSeek[0]?.viewerId == tab.id) return
         if (DownloadSettings.streamPlayer(context) != VideoPlayerApps.BUILT_IN) return
         val parentId = tab.parentTabId ?: return
         val parentWeb = webViews[parentId] ?: return
@@ -1625,6 +1650,97 @@ fun MultiTabBrowser(
         } else spaNavigate(path)
     }
 
+    /** Up/down on the built-in player: the next clip of the list, or of X's recommendations. */
+    fun swipeNative(tab: TabViewState, dir: Int) {
+        tab.swipeDir = dir
+        if (followsList(tab)) stepListVideo(tab, dir) else stepXFeed(tab, dir)
+        pollNativeStream(tab, dir = dir)
+    }
+
+    /** [message]: why the bookmarked post was not reached, "" when it was (or nobody waits). */
+    fun endSeek(seek: ListSeek, message: String) {
+        if (listSeek[0] !== seek) return
+        listSeek[0] = null
+        seekStatus = null
+        if (message.isNotEmpty()) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        if (activeId != seek.tabId) webViews[seek.tabId]?.onPause()
+        val viewer = tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId } ?: return
+        if (seek.pendingDir != 0) swipeNative(viewer, seek.pendingDir)
+        else prepareNextClip(viewer, viewer.url)
+    }
+
+    fun seekTick(seek: ListSeek, tries: Int = 0) {
+        if (listSeek[0] !== seek) return
+        val list = tabs.firstOrNull { it.id == seek.tabId }
+        // The user went somewhere else.
+        if (list == null || !list.url.substringBefore('?').trimEnd('/').equals(seek.url, ignoreCase = true) ||
+            (activeId != seek.tabId && activeId != seek.viewerId)) {
+            endSeek(seek, "")
+            return
+        }
+        if (!seekVisible || !lifecycleOwner.lifecycle.currentState
+                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            host.postDelayed({ seekTick(seek, tries) }, 1_000L)
+            return
+        }
+        if (tries > 800) {
+            AppLog.log("書籤", "找太久，停止")
+            endSeek(seek, "書籤的位置太遠，還沒找到。上下滑會從目前找到的地方繼續")
+            return
+        }
+        val web = webViews[list.id] ?: createWebView(list).also { webViews[list.id] = it }
+        // Behind the player, but awake, so that X loads more posts.
+        if (web.parent == null) host.addView(web, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        web.onResume()
+        web.evaluateJavascript(xListSeekScript(seek.postId, seek.handle, activeId != list.id)) { raw ->
+            if (listSeek[0] !== seek) return@evaluateJavascript
+            val state = raw.orEmpty().trim('"')
+            if (state in setOf("found", "passed", "end")) {
+                AppLog.log("書籤", "定位結果=" + state + " 次數=" + tries)
+                endSeek(seek, when (state) {
+                    "passed" -> "書籤那部已不在作者頁，從它原本的位置繼續"
+                    "end" -> "作者頁裡找不到書籤的位置"
+                    else -> ""
+                })
+            } else state.toIntOrNull()?.let {
+                seekStatus = "正在找書籤的位置…" + (if (it > 0) " 已看過 " + it + " 則" else "")
+            }
+        }
+        host.postDelayed({ seekTick(seek, tries + 1) }, 350L)
+    }
+
+    /** 觀看書籤 → play the clip at once; the author's page underneath is moved to it meanwhile. */
+    fun resumeBookmark(clip: Favorite) {
+        val postId = postIdOf(clip.postUrl)
+        val main = tabs.firstOrNull()
+        if (postId == null || clip.handle.isBlank() || main == null) return
+        listSeek[0] = null
+        if (activeId != main.id) selectTab(main)
+        closeStrayTabs(emptySet())
+        val web = webViews[main.id]
+        val page = "https://x.com/" + clip.handle
+        web?.let { captureScroll(it, main) }
+        main.restoreTarget = null
+        main.scrollY = 0
+        main.webMode = true
+        nativeStreams.remove(main.id)
+        nativeAvatar.remove(main.id)
+        main.url = page
+        main.title = BrowserAddress.displayName(page)
+        web?.loadUrl(page)
+        XClipLookup.remember(postId, XClip(clip.mediaId, listOfNotNull(
+            clip.video, clip.audio, clip.fallbackVideo, clip.fallbackAudio), clip.handle, clip.avatar))
+        openViewerTab(main, web, page + "/status/" + postId + "/mediaviewer", clip.mediaId)
+        val viewer = tabs.firstOrNull { it.id == activeId && it.parentTabId == main.id } ?: return
+        AppLog.log("書籤", "從書籤繼續")
+        seekStatus = "正在找書籤的位置…"
+        val seek = ListSeek(main.id, viewer.id, postId, clip.handle, page)
+        listSeek[0] = seek
+        // After the player's own page has taken its place on screen.
+        host.postDelayed({ seekTick(seek) }, 1_500L)
+    }
+
     fun offerDetectedVideo(video: VisibleVideo? = null, strictActive: Boolean = false) {
         val page = selected.url
         if (strictActive && video == null) {
@@ -1857,6 +1973,12 @@ fun MultiTabBrowser(
         val path = importRequest ?: return@LaunchedEffect
         onImportHandled()
         startImport(path)
+    }
+
+    LaunchedEffect(resumeRequest) {
+        val clip = resumeRequest ?: return@LaunchedEffect
+        onResumeHandled()
+        resumeBookmark(clip)
     }
 
     LaunchedEffect(openRequest) {
@@ -2198,6 +2320,57 @@ fun MultiTabBrowser(
         }
     }
 
+    fun clipOnScreen(nativeTab: TabViewState, entry: NativeEntry): Favorite {
+        val avatar = nativeAvatar[nativeTab.id]
+        return Favorite(
+            mediaId = entry.mediaId,
+            postUrl = nativeTab.url.replace(
+                Regex("/(?:mediaviewer|video/\\d+|photo/\\d+)/?$", RegexOption.IGNORE_CASE), ""),
+            handle = avatar?.first.orEmpty(),
+            avatar = avatar?.second.orEmpty(),
+            video = entry.stream.video, audio = entry.stream.audio,
+            fallbackVideo = entry.stream.fallbackVideo,
+            fallbackAudio = entry.stream.fallbackAudio,
+            addedAt = System.currentTimeMillis()
+        )
+    }
+
+    /** Preview picture: the video's poster on the page. */
+    fun findThumb(nativeTab: TabViewState, mediaId: String, store: ClipStore) {
+        webViews[nativeTab.id]?.evaluateJavascript(
+            // Only a picture that belongs to THIS clip (the URL carries its media ID);
+            // the viewer page also holds the neighbouring cards.
+            "(function(id){var l=[];document.querySelectorAll('video[poster]').forEach(function(v){l.push(v.poster);});" +
+                "document.querySelectorAll('img[src*=\"video_thumb\"]').forEach(function(i){l.push(i.src);});" +
+                "for(var k=0;k<l.length;k++){if(l[k]&&l[k].indexOf(id)>=0)return l[k];}return '';})('" + mediaId + "')"
+        ) { raw ->
+            val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
+            if (poster.startsWith("http")) store.setThumb(context, mediaId, poster)
+        }
+    }
+
+    /** 觀看書籤 at the clip on screen: set (the author's earlier one moves here) or removed. */
+    fun toggleWatchBookmark(nativeTab: TabViewState, entry: NativeEntry) {
+        if (WatchBookmarks.contains(context, entry.mediaId)) {
+            WatchBookmarks.remove(context, entry.mediaId)
+            Toast.makeText(context, "已移除觀看書籤", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clip = clipOnScreen(nativeTab, entry)
+        val handle = XMediaNavigation.authorOf(nativeTab.url).ifBlank { clip.handle }
+        if (handle.isBlank() || postIdOf(clip.postUrl) == null) {
+            Toast.makeText(context, "還在讀取作者資料，請稍後再按一次", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val moved = WatchBookmarks.put(context, clip.copy(handle = handle,
+            avatar = clip.avatar.takeIf { clip.handle.equals(handle, true) }.orEmpty()))
+        findThumb(nativeTab, entry.mediaId, WatchBookmarks)
+        AppLog.log("書籤", if (moved) "移動觀看書籤" else "加入觀看書籤")
+        Toast.makeText(context,
+            if (moved) "這位作者的書籤已移到這裡" else "已加書籤，可從「我的收藏 → 觀看書籤」繼續看",
+            Toast.LENGTH_SHORT).show()
+    }
+
     fun toggleNativeFavorite(nativeTab: TabViewState) {
             val entry = nativeStreams[nativeTab.id]
             if (entry != null && entry.pageUrl == nativeTab.url) {
@@ -2214,29 +2387,8 @@ fun MultiTabBrowser(
                             }
                         })
                 } else {
-                    val avatar = nativeAvatar[nativeTab.id]
-                    FavoriteStore.add(context, Favorite(
-                        mediaId = entry.mediaId,
-                        postUrl = nativeTab.url.replace(
-                            Regex("/(?:mediaviewer|video/\\d+|photo/\\d+)/?$", RegexOption.IGNORE_CASE), ""),
-                        handle = avatar?.first.orEmpty(),
-                        avatar = avatar?.second.orEmpty(),
-                        video = entry.stream.video, audio = entry.stream.audio,
-                        fallbackVideo = entry.stream.fallbackVideo,
-                        fallbackAudio = entry.stream.fallbackAudio,
-                        addedAt = System.currentTimeMillis()
-                    ))
-                    // Preview picture: the video's poster on the page.
-                    webViews[nativeTab.id]?.evaluateJavascript(
-                        // Only a picture that belongs to THIS clip (the URL carries its media ID);
-                        // the viewer page also holds the neighbouring cards.
-                        "(function(id){var l=[];document.querySelectorAll('video[poster]').forEach(function(v){l.push(v.poster);});" +
-                            "document.querySelectorAll('img[src*=\"video_thumb\"]').forEach(function(i){l.push(i.src);});" +
-                            "for(var k=0;k<l.length;k++){if(l[k]&&l[k].indexOf(id)>=0)return l[k];}return '';})('" + entry.mediaId + "')"
-                    ) { raw ->
-                        val poster = raw?.trim('"')?.replace("\\/", "/").orEmpty()
-                        if (poster.startsWith("http")) FavoriteStore.setThumb(context, entry.mediaId, poster)
-                    }
+                    FavoriteStore.add(context, clipOnScreen(nativeTab, entry))
+                    findThumb(nativeTab, entry.mediaId, FavoriteStore)
                     AppLog.log("收藏", "加入我的收藏 " + entry.mediaId +
                         " X喜歡=" + nativeLiked[nativeTab.id] + " X書籤=" + nativeBookmarked[nativeTab.id])
                     // Also like + bookmark on X (only if not already on).
@@ -2340,11 +2492,11 @@ fun MultiTabBrowser(
                         userAgent = currentWebView()?.settings?.userAgentString.orEmpty(),
                         modifier = Modifier.fillMaxSize(),
                         onSwipe = { dir ->
-                            nativeTab.swipeDir = dir
-                            if (followsList(nativeTab)) stepListVideo(nativeTab, dir)
-                            else stepXFeed(nativeTab, dir)
-                            pollNativeStream(nativeTab, dir = dir)
-                            true
+                            if (waitsForSeek(nativeTab, dir)) false
+                            else {
+                                swipeNative(nativeTab, dir)
+                                true
+                            }
                         },
                         pageBehind = true,
                         deadEnds = listDeadEnds
@@ -2358,7 +2510,7 @@ fun MultiTabBrowser(
                     }
                 }
             }
-            importStatus?.let { status ->
+            (importStatus ?: seekStatus)?.let { status ->
                 Row(
                     Modifier.align(Alignment.TopCenter).padding(10.dp)
                         .background(Color(0xE616181C), RoundedCornerShape(14.dp))
@@ -2370,9 +2522,10 @@ fun MultiTabBrowser(
                     Spacer(Modifier.width(10.dp))
                     Text(status, color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.width(10.dp))
-                    TextButton(onClick = {
+                    if (importStatus != null) TextButton(onClick = {
                         finishImport(importRun[0], true)
                     }) { Text("停止並儲存") }
+                    else TextButton(onClick = { listSeek[0]?.let { endSeek(it, "") } }) { Text("停止") }
                 }
             }
             // Native download badges beside each visible HTML5 video. These
@@ -2453,6 +2606,11 @@ fun MultiTabBrowser(
                         FavoriteStore.contains(context, it.mediaId)
                     },
                     onFavorite = { toggleNativeFavorite(selected) },
+                    bookmarked = pillEntry?.let {
+                        WatchBookmarks.version.intValue
+                        WatchBookmarks.contains(context, it.mediaId)
+                    },
+                    onBookmark = { pillEntry?.let { toggleWatchBookmark(selected, it) } },
                     onMove = { moved ->
                         if (landscape) fullscreenLandscapePosition = moved
                         else fullscreenPortraitPosition = moved

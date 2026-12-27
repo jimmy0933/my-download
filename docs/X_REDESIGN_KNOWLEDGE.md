@@ -551,3 +551,10 @@
 - 腳本從 `MultiTabBrowser.kt` 搬到各 `*Scripts.kt`，內容沒改（搬移前後 APK 內的長字串逐字相同）。`MultiTabBrowser()` 本體仍是一個大函式，狀態互相牽連，要拆需先能在實機上驗證 X 頁面。
 - 移除沒有入口的程式：`SiteBrowser`、網址輸入、13 個沒人讀的 X 顯示設定、恆為 true 的 `useNativePlayer`。找死碼可看 release 建置產生的 `app/build/outputs/mapping/release/usage.txt`。
 - PR 會跑 `.github/workflows/android-check.yml`：單元測試＋R8 release 建置，用臨時金鑰，不發佈。
+
+## 觀看書籤：從某位作者的某一部接著看
+
+- `WatchBookmarks`（`watch_bookmarks.json`，與我的收藏共用 `ClipStore`）：每位作者一個，再加就是移動。清單在「我的收藏」頁的第二個分頁。
+- `resumeBookmark`：主分頁開作者頁，檢視分頁用存下的串流立刻播放；同時 `seekTick` 每 350ms 執行 `xListSeekScript`，把底下的作者頁往下捲到那則貼文。
+- 找到前的上下滑先記著（`pendingDir`），找到後才換片。
+- 貼文已刪除時，靠貼文 ID 的時間順序停在原本的位置；要連續 4 則較舊才算，因為 X 會把討論串的舊開頭放在新回覆上面。置頂貼文不列入判斷。

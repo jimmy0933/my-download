@@ -25,6 +25,11 @@ internal object XMediaNavigation {
         uri.host?.lowercase() in xHosts && profilePath.matches(path) && !notProfile.matches(path)
     }.getOrDefault(false)
 
+    /** The author in a post's address, "" when X left it out (/i/status/...). */
+    fun authorOf(url: String): String =
+        Regex("^https://(?:www\\.)?(?:x|twitter)\\.com/([A-Za-z0-9_]{1,15})/status/\\d+", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.get(1)?.takeUnless { it.equals("i", true) }.orEmpty()
+
     fun isMediaViewer(url: String): Boolean = runCatching {
         val uri = URI(url)
         uri.scheme?.lowercase() == "https" && uri.host?.lowercase() in xHosts &&
