@@ -25,6 +25,10 @@ internal object XMediaNavigation {
         uri.host?.lowercase() in xHosts && profilePath.matches(path) && !notProfile.matches(path)
     }.getOrDefault(false)
 
+    /** The author whose page this is, "" for any other page. */
+    fun profileOf(url: String): String = if (!isProfile(url)) "" else
+        runCatching { URI(url).path.orEmpty().trim('/').substringBefore('/') }.getOrDefault("")
+
     /** The author in a post's address, "" when X left it out (/i/status/...). */
     fun authorOf(url: String): String =
         Regex("^https://(?:www\\.)?(?:x|twitter)\\.com/([A-Za-z0-9_]{1,15})/status/\\d+", RegexOption.IGNORE_CASE)

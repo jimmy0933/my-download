@@ -112,9 +112,13 @@ private class TabViewState(record: BrowserTabRecord) {
     fun record() = BrowserTabRecord(id, url, title)
 }
 
-/** An author's page ([tabId]) being moved to a bookmarked post while [viewerId] plays it. */
+/**
+ * A list ([tabId]) being moved to the post that [viewerId] plays: from a 觀看書籤, or because
+ * Android dropped the list to free memory ([recovery]; nothing is shown until it matters).
+ */
 private class ListSeek(
-    val tabId: String, val viewerId: String, val postId: String, val handle: String, val url: String
+    val tabId: String, val viewerId: String, val postId: String, val handle: String, val url: String,
+    val recovery: Boolean = false
 ) {
     /** A swipe made meanwhile: done once the place is found. */
     var pendingDir = 0
@@ -659,17 +663,101 @@ fun MultiTabBrowser(
     val listSeek = remember(context) { arrayOfNulls<ListSeek>(1) }
     var seekStatus by remember(context) { mutableStateOf<String?>(null) }
     val seekVisible by rememberUpdatedState(visible)
-
-    /** The list under this viewer is still being moved to the bookmark: swipe afterwards. */
-    fun waitsForSeek(tab: TabViewState, dir: Int): Boolean {
-        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id } ?: return false
-        seek.pendingDir = dir
-        Toast.makeText(context, "正在找書籤的位置，找到後自動換片", Toast.LENGTH_SHORT).show()
-        return true
-    }
+    // Set further down: a new page for a tab; what the player does once the place is found
+    // (viewer, direction swiped meanwhile or 0).
+    val makeWebView = remember(context) { arrayOfNulls<(TabViewState) -> WebView>(1) }
+    val seekDone = remember(context) { arrayOfNulls<(TabViewState, Int) -> Unit>(1) }
 
     var listDeadEnds by remember(context) { mutableIntStateOf(0) }
     val lastListStep = remember(context) { LongArray(1) }
+
+    /** [message]: why the post was not reached, "" when it was (or nobody waits). */
+    fun endSeek(seek: ListSeek, message: String) {
+        if (listSeek[0] !== seek) return
+        listSeek[0] = null
+        seekStatus = null
+        if (message.isNotEmpty() && (!seek.recovery || seek.pendingDir != 0))
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        if (activeId != seek.tabId) webViews[seek.tabId]?.onPause()
+        val viewer = tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId } ?: return
+        seekDone[0]?.invoke(viewer, seek.pendingDir)
+    }
+
+    fun seekTick(seek: ListSeek, tries: Int = 0) {
+        if (listSeek[0] !== seek) return
+        val list = tabs.firstOrNull { it.id == seek.tabId }
+        // The user went somewhere else.
+        if (list == null || !list.url.substringBefore('?').trimEnd('/').equals(seek.url, ignoreCase = true) ||
+            (activeId != seek.tabId && activeId != seek.viewerId)) {
+            endSeek(seek, "")
+            return
+        }
+        if (!seekVisible || !lifecycleOwner.lifecycle.currentState
+                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            host.postDelayed({ seekTick(seek, tries) }, 1_000L)
+            return
+        }
+        if (tries > 800) {
+            AppLog.log("書籤", "找太久，停止")
+            endSeek(seek, (if (seek.recovery) "這部影片" else "書籤") +
+                "的位置太遠，還沒找到。上下滑會從目前找到的地方繼續")
+            return
+        }
+        val web = webViews[list.id] ?: (makeWebView[0] ?: return)(list).also {
+            webViews[list.id] = it
+            // Moved to the clip here, not to where the list stood before.
+            list.restoreTarget = null
+        }
+        // Behind the player, but awake, so that X loads more posts.
+        if (web.parent == null) host.addView(web, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        web.onResume()
+        web.evaluateJavascript(xListSeekScript(seek.postId, seek.handle,
+            runCatching { java.net.URI(seek.url).path.orEmpty() }.getOrDefault(""), activeId != list.id)) { raw ->
+            if (listSeek[0] !== seek) return@evaluateJavascript
+            val state = raw.orEmpty().trim('"')
+            if (state in setOf("found", "passed", "end")) {
+                AppLog.log("書籤", "定位結果=" + state + " 次數=" + tries)
+                endSeek(seek, when (state) {
+                    "passed" -> (if (seek.recovery) "這部影片" else "書籤那部") + "已不在作者頁，從它原本的位置繼續"
+                    "end" -> if (seek.recovery) "清單裡找不到這部影片的位置，請按返回重新選影片" else "作者頁裡找不到書籤的位置"
+                    else -> ""
+                })
+            } else state.toIntOrNull()?.let {
+                seekStatus = if (seek.recovery && seek.pendingDir == 0 && activeId != list.id) null
+                    else (if (seek.recovery) "正在重新載入清單…" else "正在找書籤的位置…") +
+                        (if (it > 0) " 已看過 " + it + " 則" else "")
+            }
+        }
+        host.postDelayed({ seekTick(seek, tries + 1) }, 350L)
+    }
+
+    /**
+     * Android drops X's pages when memory runs low. The clip plays on, but without the list
+     * underneath a swipe led nowhere: load the list again and find the clip's place in it.
+     */
+    fun recoverList(tab: TabViewState): ListSeek? {
+        val parent = tab.parentTabId?.let { id -> tabs.firstOrNull { it.id == id } } ?: return null
+        if (listSeek[0] != null || webViews[parent.id] != null || !followsList(tab)) return null
+        val postId = postIdOf(tab.url) ?: return null
+        AppLog.log("返回", "清單已被系統清掉，重新載入並找回位置")
+        val owner = if (isOrderedListUrl(parent.url)) "" else XMediaNavigation.profileOf(parent.url)
+        return ListSeek(parent.id, tab.id, postId, owner,
+            parent.url.substringBefore('?').trimEnd('/'), recovery = true).also {
+            listSeek[0] = it
+            seekTick(it)
+        }
+    }
+
+    /** The list under this viewer is still being moved to the clip: swipe afterwards. */
+    fun waitsForSeek(tab: TabViewState, dir: Int): Boolean {
+        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id } ?: recoverList(tab) ?: return false
+        seek.pendingDir = dir
+        if (seekStatus == null) seekStatus = "正在重新載入清單…"
+        Toast.makeText(context, if (seek.recovery) "正在重新載入清單，完成後自動換片"
+            else "正在找書籤的位置，找到後自動換片", Toast.LENGTH_SHORT).show()
+        return true
+    }
 
     /** Swipe in a viewer tab: show the previous/next video of the list tab underneath. */
     fun stepListVideo(tab: TabViewState, dir: Int) {
@@ -1657,57 +1745,18 @@ fun MultiTabBrowser(
         pollNativeStream(tab, dir = dir)
     }
 
-    /** [message]: why the bookmarked post was not reached, "" when it was (or nobody waits). */
-    fun endSeek(seek: ListSeek, message: String) {
-        if (listSeek[0] !== seek) return
-        listSeek[0] = null
-        seekStatus = null
-        if (message.isNotEmpty()) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        if (activeId != seek.tabId) webViews[seek.tabId]?.onPause()
-        val viewer = tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId } ?: return
-        if (seek.pendingDir != 0) swipeNative(viewer, seek.pendingDir)
-        else prepareNextClip(viewer, viewer.url)
+    makeWebView[0] = { createWebView(it) }
+    seekDone[0] = { viewer, dir ->
+        if (dir != 0) swipeNative(viewer, dir) else prepareNextClip(viewer, viewer.url)
     }
 
-    fun seekTick(seek: ListSeek, tries: Int = 0) {
-        if (listSeek[0] !== seek) return
-        val list = tabs.firstOrNull { it.id == seek.tabId }
-        // The user went somewhere else.
-        if (list == null || !list.url.substringBefore('?').trimEnd('/').equals(seek.url, ignoreCase = true) ||
-            (activeId != seek.tabId && activeId != seek.viewerId)) {
-            endSeek(seek, "")
-            return
+    // The pages were dropped while a clip plays (often with the app in the background): get
+    // the list ready again before the next swipe.
+    LaunchedEffect(webRevision, selected.id) {
+        if (webRevision > 0) {
+            delay(2_500L)
+            tabs.firstOrNull { it.id == activeId }?.let { recoverList(it) }
         }
-        if (!seekVisible || !lifecycleOwner.lifecycle.currentState
-                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-            host.postDelayed({ seekTick(seek, tries) }, 1_000L)
-            return
-        }
-        if (tries > 800) {
-            AppLog.log("書籤", "找太久，停止")
-            endSeek(seek, "書籤的位置太遠，還沒找到。上下滑會從目前找到的地方繼續")
-            return
-        }
-        val web = webViews[list.id] ?: createWebView(list).also { webViews[list.id] = it }
-        // Behind the player, but awake, so that X loads more posts.
-        if (web.parent == null) host.addView(web, 0, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        web.onResume()
-        web.evaluateJavascript(xListSeekScript(seek.postId, seek.handle, activeId != list.id)) { raw ->
-            if (listSeek[0] !== seek) return@evaluateJavascript
-            val state = raw.orEmpty().trim('"')
-            if (state in setOf("found", "passed", "end")) {
-                AppLog.log("書籤", "定位結果=" + state + " 次數=" + tries)
-                endSeek(seek, when (state) {
-                    "passed" -> "書籤那部已不在作者頁，從它原本的位置繼續"
-                    "end" -> "作者頁裡找不到書籤的位置"
-                    else -> ""
-                })
-            } else state.toIntOrNull()?.let {
-                seekStatus = "正在找書籤的位置…" + (if (it > 0) " 已看過 " + it + " 則" else "")
-            }
-        }
-        host.postDelayed({ seekTick(seek, tries + 1) }, 350L)
     }
 
     /** 觀看書籤 → play the clip at once; the author's page underneath is moved to it meanwhile. */

@@ -29,6 +29,12 @@ class XMediaNavigationTest {
         org.junit.Assert.assertEquals("", XMediaNavigation.authorOf("https://other.example/a/status/1"))
     }
 
+    @Test fun ownerOfAnAuthorsPage() {
+        org.junit.Assert.assertEquals("Some_One", XMediaNavigation.profileOf("https://x.com/Some_One/with_replies?x=1"))
+        org.junit.Assert.assertEquals("", XMediaNavigation.profileOf("https://x.com/i/history"))
+        org.junit.Assert.assertEquals("", XMediaNavigation.profileOf("$base/mediaviewer"))
+    }
+
     @Test fun oneBookmarkPerAuthor() {
         fun clip(id: String, handle: String) =
             Favorite(id, "", handle, "", "v", null, null, null, 0L)

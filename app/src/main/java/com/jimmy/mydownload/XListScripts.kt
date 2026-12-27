@@ -121,14 +121,17 @@ private const val X_POST_PINNED_JS = "(a=>{const s=a.querySelector('[data-testid
     "return !!s&&/置頂|置顶|釘選|钉选|pinned/i.test(s.textContent||'');})"
 
 /**
- * 觀看書籤: moves an author's page (behind the player) down to post [postId]. Run again and
+ * Moves a list (behind the player) down to post [postId]: an author's page ([handle]), or
+ * Bookmarks / Likes ([handle] blank). For 觀看書籤 and lists Android dropped. Run again and
  * again: every run looks at what X has rendered and scrolls on to the last post there, which
  * makes X load more. Returns "found", "passed" (the post is gone; stopped where it would
  * be), "end" (the page has no more posts) or how many posts were looked at so far.
  */
-internal fun xListSeekScript(postId: String, handle: String, quiet: Boolean): String = """
+internal fun xListSeekScript(postId: String, handle: String, path: String, quiet: Boolean): String = """
 (() => {
   const cur='__ID__',owner='__OWNER__'.toLowerCase();
+  // Still the page before it (or a blank one): the list is loading.
+  if(location.pathname.replace(/\/$/,'').toLowerCase()!=='__PATH__'.toLowerCase())return '0';
   if(__QUIET__)document.querySelectorAll('video').forEach(v=>{v.muted=true;try{v.pause()}catch(_){}});
   const info=__INFO__;
   const pinned=__PINNED__;
@@ -152,7 +155,8 @@ internal fun xListSeekScript(postId: String, handle: String, quiet: Boolean): St
   for(const x of items){
     if(S.seen[x.i.id])continue;
     S.seen[x.i.id]=1;S.n++;
-    if(x.i.h.toLowerCase()!==owner||pinned(x.a))continue;
+    // Bookmarks / Likes have no time order: only the post itself counts there.
+    if(!owner||x.i.h.toLowerCase()!==owner||pinned(x.a))continue;
     // One old post proves nothing: X shows the start of a thread above its newest reply.
     if(older(x.i.id,cur)){
       if(!S.run)S.top=root.scrollTop+x.a.getBoundingClientRect().top;
@@ -163,13 +167,14 @@ internal fun xListSeekScript(postId: String, handle: String, quiet: Boolean): St
   if(S.run>=4)return stop();
   const last=items[items.length-1];
   S.still=S.n===S.had?S.still+1:0;S.had=S.n;
-  if(S.still>=40)return S.run?stop():(S.done='end');
+  if(S.still>=(S.n?40:100))return S.run?stop():(S.done='end');
   if(last)try{last.a.scrollIntoView({block:'start'});}catch(_){}
   // X loads more when the end of the list comes near: a small nudge if it does not.
   if(S.still%6===5)window.scrollBy(0,-innerHeight/2);
   return ''+S.n;
 })()
 """.trimIndent().replace("__ID__", postId).replace("__OWNER__", handle)
+    .replace("__PATH__", path)
     .replace("__QUIET__", quiet.toString())
     .replace("__INFO__", X_POST_INFO_JS).replace("__PINNED__", X_POST_PINNED_JS)
 
