@@ -50,4 +50,13 @@ class XMediaNavigationTest {
         org.junit.Assert.assertFalse(XMediaNavigation.isProfile("https://x.com/i/history"))
         org.junit.Assert.assertFalse(XMediaNavigation.isProfile("https://x.com/a/status/1/photo/1"))
     }
+
+    @Test fun onlyXsOwnServersAreLearnedFrom() {
+        assertTrue(XMediaNavigation.isXServer("https", "x.com"))
+        assertTrue(XMediaNavigation.isXServer("https", "api.X.com"))
+        assertFalse(XMediaNavigation.isXServer("http", "x.com"))
+        assertFalse(XMediaNavigation.isXServer("https", "notx.com"))
+        assertFalse(XMediaNavigation.isXServer("https", "x.com.example.org"))
+        assertFalse(XMediaNavigation.isXServer("https", null))
+    }
 }

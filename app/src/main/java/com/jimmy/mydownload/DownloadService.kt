@@ -446,6 +446,7 @@ class DownloadService : Service() {
             }
             if (finished) {
                 verifyMp4Downloaded(partial)
+                toDisk(partial)
                 DownloadStore.patch(this, item.id) {
                     it.copy(readyToFinalize = true, status = "待儲存",
                         bytes = partial.length(), progress = 94)
@@ -458,6 +459,11 @@ class DownloadService : Service() {
             (partial.length() / 1024L) + " KB" +
             (lastTotal?.let { " / " + (it / 1024L) + " KB" } ?: "") +
             "，可以按「繼續」再下載")
+    }
+
+    /** Really written, not just handed to Android: also there after a sudden power loss. */
+    private fun toDisk(file: File) {
+        java.io.RandomAccessFile(file, "rw").use { it.fd.sync() }
     }
 
     private fun verifyMp4Downloaded(partial: File) {
@@ -637,11 +643,11 @@ class DownloadService : Service() {
         AppLog.log("下載", "HLS 片段=" + sources.list.size + " fMP4=" + sources.fragmented +
             " 獨立音訊=" + (item.audioUrl.isNotBlank() || sources.audioUrl.isNotBlank()))
         val saved = DownloadStore.get(this, item.id) ?: item
-        val count = if (partial.exists()) saved.checkpoint.coerceIn(0, sources.list.size) else 0
-        val bytesSaved = if (partial.exists()) saved.bytes.coerceAtLeast(0) else 0L
-        java.io.RandomAccessFile(partial, "rw").use { file ->
-            file.setLength(bytesSaved.coerceAtMost(file.length()))
-        }
+        val (count, bytesSaved) =
+            HlsResume.from(saved.checkpoint, saved.bytes, sources.list.size, partial.length())
+        if (count == 0 && saved.checkpoint > 0)
+            AppLog.log("下載", "暫存檔比紀錄短，從頭下載")
+        java.io.RandomAccessFile(partial, "rw").use { it.setLength(bytesSaved) }
         var lastHlsReport = 0L
         for (index in count until sources.list.size) {
             coroutineContext.ensureActive()
@@ -665,6 +671,8 @@ class DownloadService : Service() {
                 " " + probe(audioFile(item.id)))
         }
         coroutineContext.ensureActive()
+        toDisk(partial)
+        if (audioPlaylist.isNotBlank()) toDisk(audioFile(item.id))
         // The complete source is on disk. This state survives process death
         // and ensures Pause -> Continue can resume without network access.
         DownloadStore.patch(this, item.id) {

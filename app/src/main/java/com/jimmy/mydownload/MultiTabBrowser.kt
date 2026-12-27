@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.*
@@ -46,6 +47,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -113,13 +115,21 @@ private class TabViewState(record: BrowserTabRecord) {
 }
 
 /**
- * A list ([tabId]) being moved to the post that [viewerId] plays: from a 觀看書籤, or because
- * Android dropped the list to free memory ([recovery]; nothing is shown until it matters).
+ * A list ([tabId]) being moved to the post that [viewerId] plays: from a 觀看書籤 ([bookmark]),
+ * from where the app was ended, or because Android dropped the list to free memory
+ * ([recovery]; nothing is shown until it matters).
  */
 private class ListSeek(
     val tabId: String, val viewerId: String, val postId: String, val handle: String, val url: String,
-    val recovery: Boolean = false
+    val recovery: Boolean = false, val bookmark: Boolean = false
 ) {
+    val clipName get() = if (bookmark) "書籤那部" else "這部影片"
+    val status get() = when {
+        recovery -> "正在重新載入清單…"
+        bookmark -> "正在找書籤的位置…"
+        else -> "正在找上次的位置…"
+    }
+
     /** A swipe made meanwhile: done once the place is found. */
     var pendingDir = 0
 }
@@ -374,6 +384,8 @@ fun MultiTabBrowser(
             old.onPause()
             old.destroy()
         }
+        // The player was closed by the user: nothing to go on with after a restart.
+        if (tabs[index].parentTabId != null) LastWatched.clear(context)
         nativeStreams.remove(id)
         nativeLiked.remove(id)
         nativeBookmarked.remove(id)
@@ -662,6 +674,8 @@ fun MultiTabBrowser(
     // 觀看書籤: the author's page on its way to the bookmarked post, and the text shown meanwhile.
     val listSeek = remember(context) { arrayOfNulls<ListSeek>(1) }
     var seekStatus by remember(context) { mutableStateOf<String?>(null) }
+    // 繼續上次觀看: read once, before anything is played in this run.
+    var lastPlace by remember(context) { mutableStateOf(LastWatched.get(context)) }
     val seekVisible by rememberUpdatedState(visible)
     // Set further down: a new page for a tab; what the player does once the place is found
     // (viewer, direction swiped meanwhile or 0).
@@ -692,14 +706,19 @@ fun MultiTabBrowser(
             endSeek(seek, "")
             return
         }
+        // App in the background, or another page of it on screen: sleep until the user is back.
         if (!seekVisible || !lifecycleOwner.lifecycle.currentState
                 .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-            host.postDelayed({ seekTick(seek, tries) }, 1_000L)
+            imageScope.launch {
+                lifecycleOwner.lifecycle.untilStarted()
+                snapshotFlow { seekVisible }.first { it }
+                seekTick(seek, tries)
+            }
             return
         }
         if (tries > 800) {
             AppLog.log("書籤", "找太久，停止")
-            endSeek(seek, (if (seek.recovery) "這部影片" else "書籤") +
+            endSeek(seek, seek.clipName +
                 "的位置太遠，還沒找到。上下滑會從目前找到的地方繼續")
             return
         }
@@ -719,14 +738,13 @@ fun MultiTabBrowser(
             if (state in setOf("found", "passed", "end")) {
                 AppLog.log("書籤", "定位結果=" + state + " 次數=" + tries)
                 endSeek(seek, when (state) {
-                    "passed" -> (if (seek.recovery) "這部影片" else "書籤那部") + "已不在作者頁，從它原本的位置繼續"
-                    "end" -> if (seek.recovery) "清單裡找不到這部影片的位置，請按返回重新選影片" else "作者頁裡找不到書籤的位置"
+                    "passed" -> seek.clipName + "已不在作者頁，從它原本的位置繼續"
+                    "end" -> if (seek.bookmark) "作者頁裡找不到書籤的位置" else "清單裡找不到這部影片的位置，請按返回重新選影片"
                     else -> ""
                 })
             } else state.toIntOrNull()?.let {
                 seekStatus = if (seek.recovery && seek.pendingDir == 0 && activeId != list.id) null
-                    else (if (seek.recovery) "正在重新載入清單…" else "正在找書籤的位置…") +
-                        (if (it > 0) " 已看過 " + it + " 則" else "")
+                    else seek.status + (if (it > 0) " 已看過 " + it + " 則" else "")
             }
         }
         host.postDelayed({ seekTick(seek, tries + 1) }, 350L)
@@ -753,9 +771,8 @@ fun MultiTabBrowser(
     fun waitsForSeek(tab: TabViewState, dir: Int): Boolean {
         val seek = listSeek[0]?.takeIf { it.viewerId == tab.id } ?: recoverList(tab) ?: return false
         seek.pendingDir = dir
-        if (seekStatus == null) seekStatus = "正在重新載入清單…"
-        Toast.makeText(context, if (seek.recovery) "正在重新載入清單，完成後自動換片"
-            else "正在找書籤的位置，找到後自動換片", Toast.LENGTH_SHORT).show()
+        if (seekStatus == null) seekStatus = seek.status
+        Toast.makeText(context, seek.status.trimEnd('…') + "，完成後自動換片", Toast.LENGTH_SHORT).show()
         return true
     }
 
@@ -1325,10 +1342,12 @@ fun MultiTabBrowser(
             ): WebResourceResponse? {
                 if (request == null) return null
                 val resource = request.url.toString()
-                XActions.observe(request)
-                if (tab.parentTabId != null) Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1)
-                    ?.let { XClipLookup.observe(request, it) }
-                if (XImportCollector.active) XImportCollector.onRequest(request)
+                if (XMediaNavigation.isXServer(request.url.scheme, request.url.host)) {
+                    XActions.observe(request)
+                    if (tab.parentTabId != null) Regex("/status/(\\d+)").find(tab.url)?.groupValues?.get(1)
+                        ?.let { XClipLookup.observe(request, it) }
+                    if (XImportCollector.active) XImportCollector.onRequest(request)
+                }
                 if (BrowserVideoDiscovery.kind(resource) != null &&
                     !AdPageFilter.blocks(resource)) {
                     // WebView invokes interception off the UI thread. Only store
@@ -1507,6 +1526,9 @@ fun MultiTabBrowser(
             }
         )
         web.setOnTouchListener { _, event ->
+            // A finger on the list that is being searched: the user takes over.
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && tab.id == activeId)
+                listSeek[0]?.takeIf { it.tabId == tab.id }?.let { endSeek(it, "") }
             if (BrowserVideoDiscovery.isXPage(tab.url)) {
                 // Keep the pre-existing two-finger media zoom, but forward
                 // single-finger vertical swipes directly to X without any
@@ -1759,8 +1781,11 @@ fun MultiTabBrowser(
         }
     }
 
-    /** 觀看書籤 → play the clip at once; the author's page underneath is moved to it meanwhile. */
-    fun resumeBookmark(clip: Favorite) {
+    /**
+     * 觀看書籤, or ([list]) the place where the app was ended: play the clip at once; the page
+     * underneath (the author's, or that list) is moved to it meanwhile.
+     */
+    fun resumeClip(clip: Favorite, list: String? = null) {
         val postId = postIdOf(clip.postUrl)
         val main = tabs.firstOrNull()
         if (postId == null || clip.handle.isBlank() || main == null) return
@@ -1768,7 +1793,7 @@ fun MultiTabBrowser(
         if (activeId != main.id) selectTab(main)
         closeStrayTabs(emptySet())
         val web = webViews[main.id]
-        val page = "https://x.com/" + clip.handle
+        val page = list ?: ("https://x.com/" + clip.handle)
         web?.let { captureScroll(it, main) }
         main.restoreTarget = null
         main.scrollY = 0
@@ -1780,11 +1805,13 @@ fun MultiTabBrowser(
         web?.loadUrl(page)
         XClipLookup.remember(postId, XClip(clip.mediaId, listOfNotNull(
             clip.video, clip.audio, clip.fallbackVideo, clip.fallbackAudio), clip.handle, clip.avatar))
-        openViewerTab(main, web, page + "/status/" + postId + "/mediaviewer", clip.mediaId)
+        openViewerTab(main, web, "https://x.com/" + clip.handle + "/status/" + postId + "/mediaviewer", clip.mediaId)
         val viewer = tabs.firstOrNull { it.id == activeId && it.parentTabId == main.id } ?: return
-        AppLog.log("書籤", "從書籤繼續")
-        seekStatus = "正在找書籤的位置…"
-        val seek = ListSeek(main.id, viewer.id, postId, clip.handle, page)
+        AppLog.log("書籤", if (list == null) "從書籤繼續" else "從上次關閉的位置繼續")
+        // Bookmarks / Likes have no single author.
+        val owner = if (isOrderedListUrl(page)) "" else XMediaNavigation.profileOf(page)
+        val seek = ListSeek(main.id, viewer.id, postId, owner, page, bookmark = list == null)
+        seekStatus = seek.status
         listSeek[0] = seek
         // After the player's own page has taken its place on screen.
         host.postDelayed({ seekTick(seek) }, 1_500L)
@@ -2027,7 +2054,7 @@ fun MultiTabBrowser(
     LaunchedEffect(resumeRequest) {
         val clip = resumeRequest ?: return@LaunchedEffect
         onResumeHandled()
-        resumeBookmark(clip)
+        resumeClip(clip)
     }
 
     LaunchedEffect(openRequest) {
@@ -2384,6 +2411,25 @@ fun MultiTabBrowser(
         )
     }
 
+    /** 觀看書籤 / 繼續上次觀看: null while the author is not known yet. */
+    fun placeOnScreen(nativeTab: TabViewState, entry: NativeEntry): Favorite? {
+        val clip = clipOnScreen(nativeTab, entry)
+        val handle = XMediaNavigation.authorOf(nativeTab.url).ifBlank { clip.handle }
+        if (handle.isBlank() || postIdOf(clip.postUrl) == null) return null
+        return clip.copy(handle = handle,
+            avatar = clip.avatar.takeIf { clip.handle.equals(handle, true) }.orEmpty())
+    }
+
+    /** Remember the clip on screen, for when Android ends the app while it is watched. */
+    fun noteLastWatched(nativeTab: TabViewState, entry: NativeEntry) {
+        if (nativeTab.id != activeId || nativeTab.returnStack.isNotEmpty()) return
+        val list = tabs.firstOrNull { it.id == nativeTab.parentTabId }?.url
+        val place = placeOnScreen(nativeTab, entry)
+        // Home has no lasting order to go on in.
+        if (list == null || place == null || !followsList(nativeTab)) LastWatched.clear(context)
+        else LastWatched.set(context, place, list.substringBefore('?').trimEnd('/'))
+    }
+
     /** Preview picture: the video's poster on the page. */
     fun findThumb(nativeTab: TabViewState, mediaId: String, store: ClipStore) {
         webViews[nativeTab.id]?.evaluateJavascript(
@@ -2405,14 +2451,12 @@ fun MultiTabBrowser(
             Toast.makeText(context, "已移除觀看書籤", Toast.LENGTH_SHORT).show()
             return
         }
-        val clip = clipOnScreen(nativeTab, entry)
-        val handle = XMediaNavigation.authorOf(nativeTab.url).ifBlank { clip.handle }
-        if (handle.isBlank() || postIdOf(clip.postUrl) == null) {
+        val place = placeOnScreen(nativeTab, entry)
+        if (place == null) {
             Toast.makeText(context, "還在讀取作者資料，請稍後再按一次", Toast.LENGTH_SHORT).show()
             return
         }
-        val moved = WatchBookmarks.put(context, clip.copy(handle = handle,
-            avatar = clip.avatar.takeIf { clip.handle.equals(handle, true) }.orEmpty()))
+        val moved = WatchBookmarks.put(context, place)
         findThumb(nativeTab, entry.mediaId, WatchBookmarks)
         AppLog.log("書籤", if (moved) "移動觀看書籤" else "加入觀看書籤")
         Toast.makeText(context,
@@ -2554,6 +2598,7 @@ fun MultiTabBrowser(
                     LaunchedEffect(nativeEntry.pageUrl, selected.url) {
                         if (nativeEntry.pageUrl == nativeTab.url) {
                             delay(1_200L)
+                            noteLastWatched(nativeTab, nativeEntry)
                             prepareNextClip(nativeTab, nativeEntry.pageUrl)
                         }
                     }
@@ -2575,6 +2620,31 @@ fun MultiTabBrowser(
                         finishImport(importRun[0], true)
                     }) { Text("停止並儲存") }
                     else TextButton(onClick = { listSeek[0]?.let { endSeek(it, "") } }) { Text("停止") }
+                }
+            }
+            // The app was ended while a clip was playing: offered until used, closed, or
+            // another clip is opened.
+            if (selected.parentTabId != null) LaunchedEffect(Unit) { lastPlace = null }
+            lastPlace?.takeIf { visible && importStatus == null && seekStatus == null &&
+                selected.parentTabId == null && !nativeHere(selected) }?.let { place ->
+                Row(
+                    Modifier.align(Alignment.TopCenter).padding(10.dp)
+                        .background(Color(0xF016181C), RoundedCornerShape(14.dp))
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("上次看到 @" + place.clip.handle + " 的影片", color = Color.White,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f, fill = false))
+                    TextButton(onClick = {
+                        lastPlace = null
+                        resumeClip(place.clip, place.list)
+                    }) { Text("繼續上次觀看") }
+                    IconButton(onClick = {
+                        lastPlace = null
+                        LastWatched.clear(context)
+                    }) { Icon(Icons.Default.Close, "不繼續", tint = Color(0xFF8B98A5)) }
                 }
             }
             // Native download badges beside each visible HTML5 video. These

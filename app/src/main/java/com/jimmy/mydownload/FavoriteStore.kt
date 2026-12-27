@@ -21,6 +21,58 @@ data class Favorite(
     val thumb: String = ""
 ) {
     val stream get() = NativeXStream(video, audio, fallbackVideo, fallbackAudio)
+
+    internal fun toJson(): JSONObject = JSONObject().apply {
+        put("mediaId", mediaId); put("postUrl", postUrl)
+        put("handle", handle); put("avatar", avatar)
+        put("video", video); put("audio", audio ?: "")
+        put("fallbackVideo", fallbackVideo ?: ""); put("fallbackAudio", fallbackAudio ?: "")
+        put("addedAt", addedAt); put("thumb", thumb)
+    }
+
+    internal companion object {
+        /** null: not a clip that can be played. */
+        fun fromJson(j: JSONObject): Favorite? = Favorite(
+            mediaId = j.optString("mediaId"),
+            postUrl = j.optString("postUrl"),
+            handle = j.optString("handle"),
+            avatar = j.optString("avatar"),
+            video = j.optString("video"),
+            audio = j.optString("audio").ifBlank { null },
+            fallbackVideo = j.optString("fallbackVideo").ifBlank { null },
+            fallbackAudio = j.optString("fallbackAudio").ifBlank { null },
+            addedAt = j.optLong("addedAt"),
+            thumb = j.optString("thumb")
+        ).takeIf { it.mediaId.isNotBlank() && it.video.isNotBlank() }
+    }
+}
+
+/**
+ * The clip on screen and the list it is watched in. Forgotten when the player is closed, so
+ * one that is still there when the app starts means the app was ended while watching.
+ */
+internal object LastWatched {
+    data class Place(val clip: Favorite, val list: String)
+
+    private const val KEY = "place"
+    private fun prefs(context: Context) = context.getSharedPreferences("last_watched", Context.MODE_PRIVATE)
+
+    fun toText(place: Place): String = place.clip.toJson().put("list", place.list).toString()
+
+    fun fromText(text: String): Place? = runCatching {
+        val j = JSONObject(text)
+        val list = j.optString("list")
+        Favorite.fromJson(j)?.takeIf { list.startsWith("https://") }?.let { Place(it, list) }
+    }.getOrNull()
+
+    fun set(context: Context, clip: Favorite, list: String) =
+        prefs(context).edit().putString(KEY, toText(Place(clip, list))).apply()
+
+    fun get(context: Context): Place? = prefs(context).getString(KEY, null)?.let(::fromText)
+
+    fun clear(context: Context) {
+        if (prefs(context).contains(KEY)) prefs(context).edit().remove(KEY).apply()
+    }
 }
 
 /** 我的收藏. */
@@ -77,20 +129,8 @@ open class ClipStore(private val fileName: String) {
         if (!f.isFile) return null
         val array = JSONArray(f.readText())
         (0 until array.length()).mapNotNull { i ->
-            val j = array.optJSONObject(i) ?: return@mapNotNull null
-            Favorite(
-                mediaId = j.optString("mediaId"),
-                postUrl = j.optString("postUrl"),
-                handle = j.optString("handle"),
-                avatar = j.optString("avatar"),
-                video = j.optString("video"),
-                audio = j.optString("audio").ifBlank { null },
-                fallbackVideo = j.optString("fallbackVideo").ifBlank { null },
-                fallbackAudio = j.optString("fallbackAudio").ifBlank { null },
-                addedAt = j.optLong("addedAt"),
-                thumb = j.optString("thumb")
-            )
-        }.filter { it.mediaId.isNotBlank() && it.video.isNotBlank() }
+            array.optJSONObject(i)?.let { Favorite.fromJson(it) }
+        }
     }.getOrNull()
 
     private var ids: Set<String>? = null
@@ -152,15 +192,7 @@ open class ClipStore(private val fileName: String) {
 
     private fun write(context: Context, list: List<Favorite>) {
         val array = JSONArray()
-        list.forEach { f ->
-            array.put(JSONObject().apply {
-                put("mediaId", f.mediaId); put("postUrl", f.postUrl)
-                put("handle", f.handle); put("avatar", f.avatar)
-                put("video", f.video); put("audio", f.audio ?: "")
-                put("fallbackVideo", f.fallbackVideo ?: ""); put("fallbackAudio", f.fallbackAudio ?: "")
-                put("addedAt", f.addedAt); put("thumb", f.thumb)
-            })
-        }
+        list.forEach { array.put(it.toJson()) }
         runCatching {
             val target = file(context)
             val tmp = File(target.parentFile, target.name + ".tmp")

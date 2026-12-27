@@ -199,6 +199,35 @@ class CutOffSaveTest {
     }
 }
 
+class HlsResumeTest {
+    @Test fun neverGoesOnInAShorterFile() {
+        assertEquals(7 to 700L, HlsResume.from(7, 700L, 20, 700L))
+        // Bytes of a part that was cut off are dropped.
+        assertEquals(7 to 700L, HlsResume.from(7, 700L, 20, 755L))
+        assertEquals(0 to 0L, HlsResume.from(7, 700L, 20, 699L))
+        assertEquals(0 to 0L, HlsResume.from(7, 700L, 20, 0L))
+        assertEquals(0 to 0L, HlsResume.from(21, 700L, 20, 700L))
+        assertEquals(0 to 0L, HlsResume.from(0, 0L, 20, 40L))
+    }
+}
+
+class LastWatchedTest {
+    private val clip = Favorite("1", "https://x.com/me/status/2", "me", "", "https://v/a.mp4",
+        null, "https://v/a.m3u8", null, 5L)
+
+    @Test fun keepsTheClipAndItsList() {
+        val place = LastWatched.Place(clip, "https://x.com/i/bookmarks")
+        assertEquals(place, LastWatched.fromText(LastWatched.toText(place)))
+    }
+
+    @Test fun anythingUnusableIsNoPlace() {
+        assertNull(LastWatched.fromText("{"))
+        assertNull(LastWatched.fromText(LastWatched.toText(LastWatched.Place(clip, ""))))
+        assertNull(LastWatched.fromText(LastWatched.toText(
+            LastWatched.Place(clip.copy(video = ""), "https://x.com/me"))))
+    }
+}
+
 class AudioResumeTest {
     private val parts = listOf("https://v/1.m4s?t=1", "https://v/2.m4s?t=1", "https://v/3.m4s?t=1")
 

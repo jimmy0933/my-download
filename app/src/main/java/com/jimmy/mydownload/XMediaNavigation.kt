@@ -18,6 +18,13 @@ internal object XMediaNavigation {
         "^/(home|explore|search|notifications|messages|i|settings|compose|login|logout|tos|privacy)(/.*)?$",
         RegexOption.IGNORE_CASE)
 
+    /** One of X's own servers (x.com, api.x.com...): only their requests show how to ask X. */
+    fun isXServer(scheme: String?, host: String?): Boolean {
+        val name = host.orEmpty().lowercase()
+        return scheme.equals("https", ignoreCase = true) &&
+            listOf("x.com", "twitter.com").any { name == it || name.endsWith(".$it") }
+    }
+
     /** An author's page (posts, replies, media...), not one of X's own pages. */
     fun isProfile(url: String): Boolean = runCatching {
         val uri = URI(url)

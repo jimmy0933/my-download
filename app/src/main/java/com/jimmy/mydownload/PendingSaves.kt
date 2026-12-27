@@ -58,6 +58,16 @@ internal object PendingSaves {
     }
 }
 
+/** Where an HLS download goes on. */
+internal object HlsResume {
+    /**
+     * Parts and bytes to keep. The file is shorter than noted when the phone lost power before
+     * everything was written: going on there would leave a hole in the video, so start over.
+     */
+    fun from(parts: Int, bytes: Long, total: Int, fileBytes: Long): Pair<Int, Long> =
+        if (parts in 1..total && bytes in 1..fileBytes) parts to bytes else 0 to 0L
+}
+
 /** How far a separate sound download got, kept next to its file: "key parts bytes". */
 internal object AudioResume {
     fun key(parts: List<String>): Int =
