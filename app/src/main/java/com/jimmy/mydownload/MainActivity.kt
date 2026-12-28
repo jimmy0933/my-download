@@ -72,6 +72,16 @@ class MainActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+        /** For notifications: back to the screen as it was left. */
+        fun returnIntent(context: android.content.Context): android.app.PendingIntent =
+            android.app.PendingIntent.getActivity(
+                context, 0,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
         /** For notifications: opens 下載管理, and plays the finished download [playId] if given. */
         fun downloadsIntent(context: android.content.Context, playId: Long = 0L): android.app.PendingIntent =
             android.app.PendingIntent.getActivity(

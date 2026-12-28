@@ -117,7 +117,7 @@ private class TabViewState(record: BrowserTabRecord) {
 /**
  * A list ([tabId]) being moved to the post that [viewerId] plays: from a 觀看書籤 ([bookmark]),
  * from where the app was ended, or because Android dropped the list to free memory
- * ([recovery]; nothing is shown until it matters).
+ * ([recovery]). While the clip plays nothing is shown until a swipe has to wait for it.
  */
 private class ListSeek(
     val tabId: String, val viewerId: String, val postId: String, val handle: String, val url: String,
@@ -132,6 +132,13 @@ private class ListSeek(
 
     /** A swipe made meanwhile: done once the place is found. */
     var pendingDir = 0
+
+    /** The page that has not answered yet. */
+    var asked: WebView? = null
+
+    /** The browser's size when it was last on screen. */
+    var width = 0
+    var height = 0
 }
 
 /** A clip left for an author's profile, and that profile's place in the page history. */
@@ -680,6 +687,9 @@ fun MultiTabBrowser(
     // 繼續上次觀看: read once, before anything is played in this run.
     var lastPlace by remember(context) { mutableStateOf(LastWatched.get(context)) }
     val seekVisible by rememberUpdatedState(visible)
+    // While the browser is not on screen the list is searched on a screen nobody sees.
+    val hiddenScreen = remember(context) { arrayOfNulls<HiddenScreen>(1) }
+    val seekHandler = remember(context) { android.os.Handler(android.os.Looper.getMainLooper()) }
     // Set further down: a new page for a tab; what the player does once the place is found
     // (viewer, direction swiped meanwhile or 0).
     val makeWebView = remember(context) { arrayOfNulls<(TabViewState) -> WebView>(1) }
@@ -688,36 +698,74 @@ fun MultiTabBrowser(
     var listDeadEnds by remember(context) { mutableIntStateOf(0) }
     val lastListStep = remember(context) { LongArray(1) }
 
+    fun appStarted() = lifecycleOwner.lifecycle.currentState
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
+    fun closeHiddenScreen() {
+        hiddenScreen[0]?.close()
+        hiddenScreen[0] = null
+    }
+
+    /** Runs [action] now, or as soon as the user is back at the browser. */
+    fun onceInFront(action: () -> Unit) {
+        if (seekVisible && appStarted()) action()
+        else imageScope.launch {
+            lifecycleOwner.lifecycle.untilStarted()
+            snapshotFlow { seekVisible }.first { it }
+            action()
+        }
+    }
+
     /** [message]: why the post was not reached, "" when it was (or nobody waits). */
     fun endSeek(seek: ListSeek, message: String) {
         if (listSeek[0] !== seek) return
         listSeek[0] = null
         seekStatus = null
-        if (message.isNotEmpty() && (!seek.recovery || seek.pendingDir != 0))
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        if (activeId != seek.tabId) webViews[seek.tabId]?.onPause()
-        val viewer = tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId } ?: return
-        seekDone[0]?.invoke(viewer, seek.pendingDir)
+        closeHiddenScreen()
+        SeekService.stop()
+        if (activeId != seek.tabId || !appStarted()) webViews[seek.tabId]?.onPause()
+        // Not while the user is elsewhere: this may start the next clip.
+        onceInFront {
+            if (message.isNotEmpty() && (!seek.recovery || seek.pendingDir != 0))
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId }
+                ?.let { seekDone[0]?.invoke(it, seek.pendingDir) }
+        }
     }
 
     fun seekTick(seek: ListSeek, tries: Int = 0) {
         if (listSeek[0] !== seek) return
         val list = tabs.firstOrNull { it.id == seek.tabId }
-        // The user went somewhere else.
-        if (list == null || !list.url.substringBefore('?').trimEnd('/').equals(seek.url, ignoreCase = true) ||
+        val onList = list != null &&
+            list.url.substringBefore('?').trimEnd('/').equals(seek.url, ignoreCase = true)
+        // The user went somewhere else. Right after the start the page before it (the home page
+        // still loading) may show up once more: under the player nobody can have left the list.
+        if (list == null || (!onList && (tries > 60 || activeId != seek.viewerId)) ||
             (activeId != seek.tabId && activeId != seek.viewerId)) {
             endSeek(seek, "")
             return
         }
-        // App in the background, or another page of it on screen: sleep until the user is back.
-        if (!seekVisible || !lifecycleOwner.lifecycle.currentState
-                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-            imageScope.launch {
-                lifecycleOwner.lifecycle.untilStarted()
-                snapshotFlow { seekVisible }.first { it }
-                seekTick(seek, tries)
+        // App in the background, or another page of it on screen: go on out of sight. Where that
+        // is not possible (or Android is short of memory), sleep until the user is back.
+        val inFront = seekVisible && appStarted()
+        if (!inFront) {
+            val page = webViews[list.id]
+            if (hiddenScreen[0] == null && page != null && !seek.recovery && activeId == seek.viewerId &&
+                (appStarted() || SeekService.wanted)) {
+                hiddenScreen[0] = HiddenScreen.open(context, seek.width, seek.height)
+                if (hiddenScreen[0] != null) AppLog.log("書籤", "在背景繼續找位置")
             }
-            return
+            if (page == null || hiddenScreen[0] == null || !(appStarted() || SeekService.wanted)) {
+                closeHiddenScreen()
+                SeekService.stop()
+                onceInFront { seekTick(seek, tries) }
+                return
+            }
+            hiddenScreen[0]?.show(page)
+        } else {
+            closeHiddenScreen()
+            seek.width = host.width
+            seek.height = host.height
         }
         if (tries > 800) {
             AppLog.log("書籤", "找太久，停止")
@@ -734,8 +782,12 @@ fun MultiTabBrowser(
         if (web.parent == null) host.addView(web, 0, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         web.onResume()
-        web.evaluateJavascript(xListSeekScript(seek.postId, seek.handle,
-            runCatching { java.net.URI(seek.url).path.orEmpty() }.getOrDefault(""), activeId != list.id)) { raw ->
+        // One question at a time: a busy page would answer a pile of them at once, without having
+        // had the time to load anything in between, and that looks like the end of the list.
+        if (seek.asked !== web) web.evaluateJavascript(xListSeekScript(seek.postId, seek.handle,
+            runCatching { java.net.URI(seek.url).path.orEmpty() }.getOrDefault(""), activeId != list.id)
+            .also { seek.asked = web }) { raw ->
+            if (seek.asked === web) seek.asked = null
             if (listSeek[0] !== seek) return@evaluateJavascript
             val state = raw.orEmpty().trim('"')
             if (state in setOf("found", "passed", "end")) {
@@ -746,11 +798,12 @@ fun MultiTabBrowser(
                     else -> ""
                 })
             } else state.toIntOrNull()?.let {
-                seekStatus = if (seek.recovery && seek.pendingDir == 0 && activeId != list.id) null
+                // The clip plays meanwhile: nothing in its way until a swipe has to wait.
+                seekStatus = if (seek.pendingDir == 0 && activeId != list.id) null
                     else seek.status + (if (it > 0) " 已看過 " + it + " 則" else "")
             }
         }
-        host.postDelayed({ seekTick(seek, tries + 1) }, 350L)
+        seekHandler.postDelayed({ seekTick(seek, tries + 1) }, 350L)
     }
 
     /**
@@ -1792,7 +1845,10 @@ fun MultiTabBrowser(
         val postId = postIdOf(clip.postUrl)
         val main = tabs.firstOrNull()
         if (postId == null || clip.handle.isBlank() || main == null) return
-        listSeek[0] = null
+        listSeek[0]?.let {
+            it.pendingDir = 0
+            endSeek(it, "")
+        }
         if (activeId != main.id) selectTab(main)
         closeStrayTabs(emptySet())
         val web = webViews[main.id]
@@ -1817,10 +1873,9 @@ fun MultiTabBrowser(
         // Bookmarks / Likes have no single author.
         val owner = if (isOrderedListUrl(page)) "" else XMediaNavigation.profileOf(page)
         val seek = ListSeek(main.id, viewer.id, postId, owner, page, bookmark = list == null)
-        seekStatus = seek.status
         listSeek[0] = seek
         // After the player's own page has taken its place on screen.
-        host.postDelayed({ seekTick(seek) }, 1_500L)
+        seekHandler.postDelayed({ seekTick(seek) }, 1_500L)
     }
 
     fun offerDetectedVideo(video: VisibleVideo? = null, strictActive: Boolean = false) {
@@ -2077,6 +2132,9 @@ fun MultiTabBrowser(
 
     DisposableEffect(context, host) {
         onDispose {
+            listSeek[0] = null
+            closeHiddenScreen()
+            SeekService.stop()
             webViews.values.toList().forEach { web ->
                 (web.parent as? ViewGroup)?.removeView(web)
                 web.stopLoading()
@@ -2091,11 +2149,16 @@ fun MultiTabBrowser(
     val onScreen by rememberUpdatedState(visible)
     DisposableEffect(lifecycleOwner, webViews) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) webViews.values.forEach {
-                it.evaluateJavascript(PAGE_PAUSE_SCRIPT, null)
-                it.onPause()
-            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_START && onScreen) {
-                webViews[activeId]?.let {
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                webViews.values.forEach {
+                    it.evaluateJavascript(PAGE_PAUSE_SCRIPT, null)
+                    it.onPause()
+                }
+                listSeek[0]?.takeIf { !it.recovery && it.viewerId == activeId }
+                    ?.let { SeekService.start(context, it.status) }
+            } else if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
+                SeekService.stop()
+                if (onScreen) webViews[activeId]?.let {
                     it.onResume()
                     it.evaluateJavascript(PAGE_RESUME_SCRIPT, null)
                 }
