@@ -877,6 +877,7 @@ class DownloadService : Service() {
             }
             // The MP4 is verified: free the source + audio first so the copy to the
             // download folder fits. If saving fails, a resume finds this MP4 and only saves.
+            toDisk(mp4)
             partial.delete()
             audioFile(item.id).delete()
             finish(item, mp4, "mp4", "video/mp4", audioNote)
@@ -1017,6 +1018,10 @@ class DownloadService : Service() {
             }
         }
         target.flush()
+        // Really written before what it was made from is deleted. Not every folder can say so.
+        (target as? FileOutputStream)?.let { out ->
+            runCatching { out.fd.sync() }.onFailure { AppLog.log("下載", "無法確認寫入 " + it.javaClass.simpleName) }
+        }
         coroutineContext.ensureActive()
     }
 

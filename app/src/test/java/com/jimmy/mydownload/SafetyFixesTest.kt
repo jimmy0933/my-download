@@ -220,6 +220,15 @@ class LastWatchedTest {
         assertEquals(place, LastWatched.fromText(LastWatched.toText(place)))
     }
 
+    @Test fun keepsTheTime() {
+        val place = LastWatched.Place(clip.copy(position = 83_000L), "https://x.com/me")
+        assertEquals(place, LastWatched.fromText(LastWatched.toText(place)))
+        assertEquals(83_000L, NativeResume.worth(83_000L, 200_000L))
+        assertEquals(0L, NativeResume.worth(2_000L, 200_000L))
+        assertEquals(0L, NativeResume.worth(198_000L, 200_000L))
+        assertEquals(83_000L, NativeResume.worth(83_000L, -1L))
+    }
+
     @Test fun anythingUnusableIsNoPlace() {
         assertNull(LastWatched.fromText("{"))
         assertNull(LastWatched.fromText(LastWatched.toText(LastWatched.Place(clip, ""))))

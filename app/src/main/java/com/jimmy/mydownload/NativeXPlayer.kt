@@ -147,10 +147,12 @@ internal object NativeResume {
     fun get(url: String): Long = positions.get(url) ?: 0L
     fun put(url: String, position: Long, duration: Long) {
         if (url.isBlank()) return
-        // Not worth resuming the first seconds, nor a clip that was (almost) finished.
-        if (position < 3_000L || (duration > 0L && position > duration - 4_000L)) positions.remove(url)
-        else positions.put(url, position)
+        val at = worth(position, duration)
+        if (at == 0L) positions.remove(url) else positions.put(url, at)
     }
+    /** 0: not worth resuming (the first seconds, or a clip that was (almost) finished). */
+    fun worth(position: Long, duration: Long): Long =
+        if (position < 3_000L || (duration > 0L && position > duration - 4_000L)) 0L else position
 }
 
 /**
@@ -263,7 +265,9 @@ fun NativeXPlayer(
     /** X's page is loaded underneath; a clip starting there can take the sound away. */
     pageBehind: Boolean = false,
     /** Counts swipes that turned out to lead nowhere: this clip comes back at once. */
-    deadEnds: Int = 0
+    deadEnds: Int = 0,
+    /** Where the clip stands (0: nothing to resume); true = write it down now. */
+    onPosition: (NativeXStream, Long, Boolean) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -366,9 +370,17 @@ fun NativeXPlayer(
             player.release()
         }
     }
+    val reportPosition by rememberUpdatedState(onPosition)
+    fun report(clip: NativeXStream, save: Boolean) {
+        // Between two clips the player may still hold the other one.
+        val loaded = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+        if (loaded == clip.video || loaded == clip.fallbackVideo)
+            reportPosition(clip, NativeResume.worth(player.currentPosition, player.duration), save)
+    }
     // Remember where this clip was left (used when coming back to it).
     DisposableEffect(player, stream) {
         onDispose {
+            report(stream, true)
             NativeResume.put(stream.video, player.currentPosition, player.duration)
         }
     }
@@ -380,7 +392,11 @@ fun NativeXPlayer(
     }
     DisposableEffect(player, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                player.pause()
+                // Android may end the app from here on.
+                report(currentStream, true)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -507,12 +523,17 @@ fun NativeXPlayer(
         }
     }
     LaunchedEffect(player, stream) {
+        var savedAt = android.os.SystemClock.elapsedRealtime()
         while (isActive) {
             lifecycleOwner.lifecycle.untilStarted()
             // While scrubbing, the finger decides the shown time, not the lagging player.
             if (!scrubber.active) currentMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L } ?: 0L
             playing = player.playWhenReady
+            val now = android.os.SystemClock.elapsedRealtime()
+            val save = playing && now - savedAt > 15_000L
+            if (save) savedAt = now
+            report(stream, save)
             // Smooth timeline while it is on screen; cheap when hidden.
             delay(if (controlsVisible) 100L else 400L)
         }

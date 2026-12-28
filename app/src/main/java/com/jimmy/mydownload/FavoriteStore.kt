@@ -18,7 +18,9 @@ data class Favorite(
     val fallbackAudio: String?,
     val addedAt: Long,
     /** Preview picture of the clip (X's poster image); blank -> a frame is taken from the video. */
-    val thumb: String = ""
+    val thumb: String = "",
+    /** 觀看書籤 / 繼續上次觀看: where in the clip to go on, in ms; 0 = from the start. */
+    val position: Long = 0L
 ) {
     val stream get() = NativeXStream(video, audio, fallbackVideo, fallbackAudio)
 
@@ -28,6 +30,7 @@ data class Favorite(
         put("video", video); put("audio", audio ?: "")
         put("fallbackVideo", fallbackVideo ?: ""); put("fallbackAudio", fallbackAudio ?: "")
         put("addedAt", addedAt); put("thumb", thumb)
+        if (position > 0L) put("position", position)
     }
 
     internal companion object {
@@ -42,7 +45,8 @@ data class Favorite(
             fallbackVideo = j.optString("fallbackVideo").ifBlank { null },
             fallbackAudio = j.optString("fallbackAudio").ifBlank { null },
             addedAt = j.optLong("addedAt"),
-            thumb = j.optString("thumb")
+            thumb = j.optString("thumb"),
+            position = j.optLong("position")
         ).takeIf { it.mediaId.isNotBlank() && it.video.isNotBlank() }
     }
 }
@@ -68,6 +72,12 @@ internal object LastWatched {
     fun set(context: Context, clip: Favorite, list: String) =
         prefs(context).edit().putString(KEY, toText(Place(clip, list))).apply()
 
+    /** How far the clip [video] was watched; nothing when another clip is noted. */
+    fun setPosition(context: Context, video: String, position: Long) {
+        val place = get(context)?.takeIf { it.clip.video == video && it.clip.position != position } ?: return
+        set(context, place.clip.copy(position = position), place.list)
+    }
+
     fun get(context: Context): Place? = prefs(context).getString(KEY, null)?.let(::fromText)
 
     fun clear(context: Context) {
@@ -87,6 +97,14 @@ object WatchBookmarks : ClipStore("watch_bookmarks.json") {
         val others = withoutAuthor(before, clip.handle)
         save(context, listOf(clip) + others)
         return others.size < before.size
+    }
+
+    /** How far the marked clip [video] was watched. */
+    @Synchronized
+    fun setPosition(context: Context, video: String, position: Long) {
+        val list = all(context)
+        if (list.none { it.video == video && it.position != position }) return
+        save(context, list.map { if (it.video == video) it.copy(position = position) else it })
     }
 
     internal fun withoutAuthor(list: List<Favorite>, handle: String): List<Favorite> =

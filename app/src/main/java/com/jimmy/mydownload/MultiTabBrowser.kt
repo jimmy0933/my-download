@@ -506,6 +506,9 @@ fun MultiTabBrowser(
         }
     }
 
+    /** Where the clip in the player stands: its stream address and the time. */
+    val playerPosition = remember(context) { arrayOf("" to 0L) }
+
     /** The post whose clip was on screen last: marked in X's lists. */
     val lastSeenPost = remember(context) { arrayOf("") }
 
@@ -1805,6 +1808,9 @@ fun MultiTabBrowser(
         web?.loadUrl(page)
         XClipLookup.remember(postId, XClip(clip.mediaId, listOfNotNull(
             clip.video, clip.audio, clip.fallbackVideo, clip.fallbackAudio), clip.handle, clip.avatar))
+        // Later in the same run the player itself knows best.
+        for (url in listOfNotNull(clip.video, clip.fallbackVideo))
+            if (clip.position > 0L && NativeResume.get(url) == 0L) NativeResume.put(url, clip.position, 0L)
         openViewerTab(main, web, "https://x.com/" + clip.handle + "/status/" + postId + "/mediaviewer", clip.mediaId)
         val viewer = tabs.firstOrNull { it.id == activeId && it.parentTabId == main.id } ?: return
         AppLog.log("書籤", if (list == null) "從書籤繼續" else "從上次關閉的位置繼續")
@@ -1974,7 +1980,8 @@ fun MultiTabBrowser(
     fun restoreMainTab() {
         val back = importReturn[0] ?: return
         importReturn[0] = null
-        spaNavigate(back)
+        // A clip was opened meanwhile: that page, and the list under it, are in use.
+        if (activeId == tabs.firstOrNull()?.id) spaNavigate(back)
     }
 
     fun finishImport(run: Int, stopped: Boolean) {
@@ -2009,14 +2016,16 @@ fun MultiTabBrowser(
         if (!XImportCollector.waitingForRequest) restoreMainTab()
         // X shows the first page from its cache; scrolling makes it ask for the next page,
         // which is enough to learn its request.
-        else if (ticks >= 2) currentWebView()?.evaluateJavascript(
+        else if (ticks >= 2 && activeId == tabs.firstOrNull()?.id) currentWebView()?.evaluateJavascript(
             "window.scrollBy(0,innerHeight*2)", null)
         when {
             XImportCollector.done -> finishImport(run, false)
-            XImportCollector.waitingForRequest && ticks == 15 -> {
+            XImportCollector.waitingForRequest && ticks == 15 && activeId == tabs.firstOrNull()?.id -> {
                 AppLog.log("收藏", "匯入：15 秒沒取得清單請求，重新開一次清單")
                 spaNavigate("/home")
-                host.postDelayed({ spaNavigate(path) }, 1_500L)
+                host.postDelayed({
+                    if (importRun[0] == run && activeId == tabs.firstOrNull()?.id) spaNavigate(path)
+                }, 1_500L)
                 host.postDelayed({ importTick(run, ticks + 1, path) }, 1_000L)
             }
             XImportCollector.waitingForRequest && ticks >= 40 -> {
@@ -2041,7 +2050,9 @@ fun MultiTabBrowser(
         val here = runCatching { java.net.URI(main.url).path.orEmpty() }.getOrDefault("")
         importReturn[0] = here.ifBlank { "/home" }.takeIf { it != path } ?: "/home"
         spaNavigate("/home")
-        host.postDelayed({ if (importRun[0] == run) spaNavigate(path) }, 1_500L)
+        host.postDelayed({
+            if (importRun[0] == run && activeId == main.id) spaNavigate(path)
+        }, 1_500L)
         host.postDelayed({ importTick(run, 0, path) }, 1_000L)
     }
 
@@ -2417,7 +2428,8 @@ fun MultiTabBrowser(
         val handle = XMediaNavigation.authorOf(nativeTab.url).ifBlank { clip.handle }
         if (handle.isBlank() || postIdOf(clip.postUrl) == null) return null
         return clip.copy(handle = handle,
-            avatar = clip.avatar.takeIf { clip.handle.equals(handle, true) }.orEmpty())
+            avatar = clip.avatar.takeIf { clip.handle.equals(handle, true) }.orEmpty(),
+            position = playerPosition[0].takeIf { it.first == clip.video }?.second ?: 0L)
     }
 
     /** Remember the clip on screen, for when Android ends the app while it is watched. */
@@ -2592,7 +2604,14 @@ fun MultiTabBrowser(
                             }
                         },
                         pageBehind = true,
-                        deadEnds = listDeadEnds
+                        deadEnds = listDeadEnds,
+                        onPosition = { clip, at, save ->
+                            playerPosition[0] = clip.video to at
+                            if (save) {
+                                LastWatched.setPosition(context, clip.video, at)
+                                WatchBookmarks.setPosition(context, clip.video, at)
+                            }
+                        }
                     )
                     // Once this clip has started, get the next one ready.
                     LaunchedEffect(nativeEntry.pageUrl, selected.url) {
@@ -2622,11 +2641,18 @@ fun MultiTabBrowser(
                     else TextButton(onClick = { listSeek[0]?.let { endSeek(it, "") } }) { Text("停止") }
                 }
             }
-            // The app was ended while a clip was playing: offered until used, closed, or
-            // another clip is opened.
+            // The app was ended while a clip was playing: go on there?
             if (selected.parentTabId != null) LaunchedEffect(Unit) { lastPlace = null }
             lastPlace?.takeIf { visible && importStatus == null && seekStatus == null &&
                 selected.parentTabId == null && !nativeHere(selected) }?.let { place ->
+                // Out of the way after 15 seconds; offered again at the next start.
+                LaunchedEffect(place) {
+                    repeat(15) {
+                        lifecycleOwner.lifecycle.untilStarted()
+                        delay(1_000L)
+                    }
+                    lastPlace = null
+                }
                 Row(
                     Modifier.align(Alignment.TopCenter).padding(10.dp)
                         .background(Color(0xF016181C), RoundedCornerShape(14.dp))

@@ -256,7 +256,8 @@ private fun WatchBookmarksList(favorites: Int, userAgent: String, onResume: (Fav
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("加入時間 " + dateFormat.format(Date(clip.addedAt)),
                         color = Color(0xFF8B98A5), fontSize = 13.sp)
-                    Text("點一下，從這裡接著看", color = SeenBlue, fontSize = 13.sp)
+                    Text(if (clip.position > 0L) "點一下，從 " + NativePlayerMath.durationLabel(clip.position) + " 接著看"
+                        else "點一下，從這裡接著看", color = SeenBlue, fontSize = 13.sp)
                 }
                 IconButton(onClick = { removing = clip }) {
                     Icon(Icons.Default.Delete, "移除書籤", tint = Color(0xFF8B98A5))
