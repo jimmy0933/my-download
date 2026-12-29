@@ -133,6 +133,13 @@ private class ListSeek(
     /** A swipe made meanwhile: done once the place is found. */
     var pendingDir = 0
 
+    /** Checks without a network, and how many posts were looked at. */
+    var offline = 0
+    var posts = 0
+
+    /** The same search once more, from where it stopped. */
+    fun again() = ListSeek(tabId, viewerId, postId, handle, url, recovery, bookmark)
+
     /** The page that has not answered yet. */
     var asked: WebView? = null
 
@@ -140,6 +147,12 @@ private class ListSeek(
     var width = 0
     var height = 0
 }
+
+private fun isOnline(context: android.content.Context): Boolean = runCatching {
+    val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+    manager.getNetworkCapabilities(manager.activeNetwork)
+        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+}.getOrDefault(true)
 
 /** A clip left for an author's profile, and that profile's place in the page history. */
 private data class ReturnPoint(val url: String, val historyIndex: Int)
@@ -698,6 +711,9 @@ fun MultiTabBrowser(
     var listDeadEnds by remember(context) { mutableIntStateOf(0) }
     val lastListStep = remember(context) { LongArray(1) }
 
+    /** Stopped before the place was found: the next swipe goes on looking. */
+    val lostSeek = remember(context) { arrayOfNulls<ListSeek>(1) }
+
     fun appStarted() = lifecycleOwner.lifecycle.currentState
         .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
 
@@ -716,10 +732,15 @@ fun MultiTabBrowser(
         }
     }
 
-    /** [message]: why the post was not reached, "" when it was (or nobody waits). */
-    fun endSeek(seek: ListSeek, message: String) {
+    /**
+     * [message]: why the post was not reached, "" when nobody waits. [located]: the list stands at
+     * the clip; only then a swipe made meanwhile leads to the right one. [goOn]: worth looking on
+     * at the next swipe.
+     */
+    fun endSeek(seek: ListSeek, message: String, located: Boolean = false, goOn: Boolean = false) {
         if (listSeek[0] !== seek) return
         listSeek[0] = null
+        lostSeek[0] = if (goOn) seek else null
         seekStatus = null
         closeHiddenScreen()
         SeekService.stop()
@@ -728,7 +749,7 @@ fun MultiTabBrowser(
         onceInFront {
             if (message.isNotEmpty() && (!seek.recovery || seek.pendingDir != 0))
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-            tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId }
+            if (located) tabs.firstOrNull { it.id == seek.viewerId && it.id == activeId }
                 ?.let { seekDone[0]?.invoke(it, seek.pendingDir) }
         }
     }
@@ -770,8 +791,26 @@ fun MultiTabBrowser(
         if (tries > 800) {
             AppLog.log("書籤", "找太久，停止")
             endSeek(seek, seek.clipName +
-                "的位置太遠，還沒找到。上下滑會從目前找到的地方繼續")
+                "的位置太遠，還沒找到。上下滑會從目前找到的地方繼續找", goOn = true)
             return
+        }
+        // Without a network no more posts come: that is not the end of the list.
+        if (!isOnline(context)) {
+            if (++seek.offline > 300) {
+                AppLog.log("書籤", "沒有網路，停止")
+                endSeek(seek, "沒有網路，還沒找到" + seek.clipName + "的位置。上下滑會繼續找", goOn = true)
+                return
+            }
+            if (seek.offline == 1) AppLog.log("書籤", "沒有網路，等恢復再找")
+            if (seek.pendingDir != 0 || activeId == list.id) seekStatus = "沒有網路，恢復後繼續找位置"
+            seekHandler.postDelayed({ seekTick(seek, tries) }, 2_000L)
+            return
+        }
+        if (seek.offline > 0) {
+            seek.offline = 0
+            AppLog.log("書籤", "網路恢復，繼續找")
+            // Not even the page itself had been loaded.
+            if (seek.posts == 0) webViews[list.id]?.loadUrl(seek.url)
         }
         val web = webViews[list.id] ?: (makeWebView[0] ?: return)(list).also {
             webViews[list.id] = it
@@ -796,8 +835,9 @@ fun MultiTabBrowser(
                     "passed" -> seek.clipName + "已不在作者頁，從它原本的位置繼續"
                     "end" -> if (seek.bookmark) "作者頁裡找不到書籤的位置" else "清單裡找不到這部影片的位置，請按返回重新選影片"
                     else -> ""
-                })
+                }, located = state != "end")
             } else state.toIntOrNull()?.let {
+                seek.posts = it
                 // The clip plays meanwhile: nothing in its way until a swipe has to wait.
                 seekStatus = if (seek.pendingDir == 0 && activeId != list.id) null
                     else seek.status + (if (it > 0) " 已看過 " + it + " 則" else "")
@@ -825,7 +865,12 @@ fun MultiTabBrowser(
 
     /** The list under this viewer is still being moved to the clip: swipe afterwards. */
     fun waitsForSeek(tab: TabViewState, dir: Int): Boolean {
-        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id } ?: recoverList(tab) ?: return false
+        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id }
+            ?: lostSeek[0]?.takeIf { it.viewerId == tab.id && it.postId == postIdOf(tab.url) }?.again()?.also {
+                lostSeek[0] = null
+                listSeek[0] = it
+                seekHandler.post { seekTick(it) }
+            } ?: recoverList(tab) ?: return false
         seek.pendingDir = dir
         if (seekStatus == null) seekStatus = seek.status
         Toast.makeText(context, seek.status.trimEnd('…') + "，完成後自動換片", Toast.LENGTH_SHORT).show()
@@ -1845,10 +1890,8 @@ fun MultiTabBrowser(
         val postId = postIdOf(clip.postUrl)
         val main = tabs.firstOrNull()
         if (postId == null || clip.handle.isBlank() || main == null) return
-        listSeek[0]?.let {
-            it.pendingDir = 0
-            endSeek(it, "")
-        }
+        listSeek[0]?.let { endSeek(it, "") }
+        lostSeek[0] = null
         if (activeId != main.id) selectTab(main)
         closeStrayTabs(emptySet())
         val web = webViews[main.id]
@@ -2701,7 +2744,7 @@ fun MultiTabBrowser(
                     if (importStatus != null) TextButton(onClick = {
                         finishImport(importRun[0], true)
                     }) { Text("停止並儲存") }
-                    else TextButton(onClick = { listSeek[0]?.let { endSeek(it, "") } }) { Text("停止") }
+                    else TextButton(onClick = { listSeek[0]?.let { endSeek(it, "", goOn = true) } }) { Text("停止") }
                 }
             }
             // The app was ended while a clip was playing: go on there?

@@ -5,7 +5,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -223,7 +226,7 @@ fun DownloadSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("浮動膠囊", style = MaterialTheme.typography.titleMedium,
                     color = Color(0xFF1D9BF0), fontWeight = FontWeight.Bold)
-                Text("每一頁都會顯示：綠色箭頭＝下載正在播的影片、影片庫＝下載管理、紅心＝我的收藏、右側＝全螢幕。拖曳可移動，直向、橫向各自記住位置。",
+                Text("由左到右：藍色箭頭＝下載正在播的影片、愛心＝加入或移出我的收藏、書籤＝加觀看書籤、相簿＝打開我的收藏、影片庫＝下載管理、最右＝全螢幕。愛心和書籤只在播放影片時出現。拖曳可移動，直向、橫向各自記住位置。",
                     color = Color(0xFF8B98A5), style = MaterialTheme.typography.bodySmall)
                 // Live preview of the pill at the chosen opacity.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -242,16 +245,17 @@ fun DownloadSettingsScreen(
                             Modifier.size(46.dp).clip(CircleShape).background(Color(0xFF1D9BF0)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Download, null, tint = Color(0xFF000000),
+                            Icon(Icons.Default.Download, null, tint = Color.White,
                                 modifier = Modifier.size(25.dp))
                         }
-                        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.VideoLibrary, null, tint = Color(0xFF1D9BF0),
-                                modifier = Modifier.size(26.dp))
-                        }
-                        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Fullscreen, null, tint = Color(0xFF1D9BF0),
-                                modifier = Modifier.size(28.dp))
+                        listOf(
+                            Icons.Default.FavoriteBorder, Icons.Outlined.BookmarkAdd,
+                            Icons.Outlined.Collections, Icons.Outlined.VideoLibrary,
+                            Icons.Default.Fullscreen
+                        ).forEach { icon ->
+                            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                Icon(icon, null, tint = Color(0xFFE7E9EA), modifier = Modifier.size(25.dp))
+                            }
                         }
                     }
                 }

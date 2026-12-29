@@ -167,7 +167,18 @@ internal fun xListSeekScript(postId: String, handle: String, path: String, quiet
   if(S.run>=4)return stop();
   const last=items[items.length-1];
   S.still=S.n===S.had?S.still+1:0;S.had=S.n;
-  if(S.still>=(S.n?40:100))return S.run?stop():(S.done='end');
+  if(S.still>=6){
+    // X could not load more (e.g. the network was away): its own button asks again.
+    const outside=q=>Array.from(document.querySelectorAll(q)).filter(e=>!e.closest('article'));
+    const retry=outside('button,[role="button"]').find(b=>
+      /^(重試|重试|再試一次|再试一次|Retry|Try again)$/i.test((b.textContent||'').trim()));
+    if(retry&&S.still%12===6)retry.click();
+    const loading=!!outside('[role="progressbar"]').length;
+    if(S.still>=(S.n&&!loading?40:100)){
+      if(!retry)return S.run?stop():(S.done='end');
+      S.still=0;
+    }
+  }
   if(last)try{last.a.scrollIntoView({block:'start'});}catch(_){}
   // X loads more when the end of the list comes near: a small nudge if it does not.
   if(S.still%6===5)window.scrollBy(0,-innerHeight/2);
@@ -211,6 +222,7 @@ internal fun xListNeighborScript(
     else if(__FIRST__||!W||W.cur!==cur||W.dir!==dir)W=window.__mdWalk={cur:cur,dir:dir,seen:{},still:0,edge:''};
     const at=items.findIndex(x=>x.i.id===cur);
     const older=(x,y)=>x.length!==y.length?x.length<y.length:x<y;
+    const mine=x=>x.i.h.toLowerCase()===owner&&!pinned(x.a);
     const root=document.scrollingElement||document.documentElement;
     // Where the current post is: a search that finds nothing goes back there.
     const known=window.__mdPos&&window.__mdPos.id===cur?window.__mdPos:null;
@@ -227,9 +239,14 @@ internal fun xListNeighborScript(
       (dir>0?items.slice(0,at+1):items.slice(at)).forEach(x=>{W.seen[x.i.id]=1;});
     }else{
       todo=dir>0?items:items.slice().reverse();
-      // The current post is no longer on the page: an author's posts are in time order.
-      if(!Object.keys(W.seen).length)
-        todo=todo.filter(x=>!pinned(x.a)&&(dir>0?older(x.i.id,cur):older(cur,x.i.id)));
+      // The current post was never on the page: an author's posts are in time order. For the
+      // whole search, and not above a newer post: X shows the old start of a thread there.
+      if(!Object.keys(W.seen).length)W.byTime=true;
+      if(W.byTime){
+        if(dir>0)for(let k=items.length-1;k>=0;k--)
+          if(mine(items[k])&&older(cur,items[k].i.id)){todo=items.slice(k+1);break;}
+        todo=todo.filter(x=>mine(x)&&(dir>0?older(x.i.id,cur):older(cur,x.i.id)));
+      }
     }
     for(const x of todo){
       if(W.seen[x.i.id])continue;
