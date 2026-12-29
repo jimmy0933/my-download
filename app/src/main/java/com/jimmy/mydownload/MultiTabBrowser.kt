@@ -101,6 +101,8 @@ private class TabViewState(record: BrowserTabRecord) {
     var resolvingUrl = ""
     /** Latest search for a new clip's stream; older ones stop. */
     var pollRun = 0
+    /** Latest swipe in X's recommendations; the waiting of older ones stops. */
+    var feedRun = 0
     /** Direction of the last swipe: the clip prepared ahead is the one further that way. */
     var swipeDir = 1
     var resolvingSince = 0L
@@ -586,7 +588,7 @@ fun MultiTabBrowser(
      */
     fun viewerNoVideoFallback(
         tab: TabViewState, web: WebView, postId: String,
-        delayMs: Long = 5000L, retried: Boolean = false
+        delayMs: Long = 5000L, retried: Boolean = false, checks: Int = 0
     ) {
         host.postDelayed({
             if (webViews[tab.id] !== web || tabs.none { it.id == tab.id }) return@postDelayed
@@ -598,14 +600,24 @@ fun MultiTabBrowser(
             // next swipe needs it.
             val playing = nativeStreams[tab.id]?.pageUrl == tab.url
             web.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(!v)return 'novideo';" +
+                "(function(){var v=document.querySelector('video');if(!v){" +
+                // Loading, or loaded just now: X still builds the page (10 s seen on a phone).
+                "var t=performance.timing.loadEventEnd;" +
+                "return document.readyState!=='complete'||!t||Date.now()-t<15000?'novideo:loading':'novideo';}" +
                 "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
                 "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
                 "button[aria-label*=\"Mute\" i]');" +
                 (if (playing) "" else "if(v.paused&&v.currentTime===0){try{v.play()}catch(e){}}") +
                 "return ((v.readyState>=2||v.currentTime>0)&&c)?'ok':'stuck:'+v.readyState+':'+c})()"
             ) { raw ->
-                val state = raw.orEmpty().trim('"')
+                val seen = raw.orEmpty().trim('"')
+                // The clip plays already: reloading a page that is still loading only starts
+                // it all over, and swipes need that page.
+                if (playing && seen == "novideo:loading" && checks < 10 && webViews[tab.id] === web) {
+                    viewerNoVideoFallback(tab, web, postId, 2000L, retried, checks + 1)
+                    return@evaluateJavascript
+                }
+                val state = seen.removeSuffix(":loading")
                 if (state == "ok" || webViews[tab.id] !== web) return@evaluateJavascript
                 if (playing) {
                     if (state == "novideo" && !retried) {
@@ -1006,7 +1018,7 @@ fun MultiTabBrowser(
      * i.e. scrolls X's viewer underneath by one card; the URL change then makes the
      * native player pick up that clip.
      */
-    fun stepXFeed(tab: TabViewState, dir: Int, tries: Int = 0) {
+    fun stepXFeed(tab: TabViewState, dir: Int, tries: Int = 0, run: Int = ++tab.feedRun) {
         val web = webViews[tab.id] ?: return
         val fromUrl = tab.url
         // X stacks one full-height card per clip. Align the NEXT/PREVIOUS card exactly with
@@ -1034,15 +1046,27 @@ fun MultiTabBrowser(
                 "return !has;}" +
                 "var k=cur+d,ads=0;while(cards[k]&&isAd(cards[k])&&ads<5){k+=d;ads++;}" +
                 "var target=cards[k];" +
-                "if(!target){sc.scrollBy({top:d*h*(ads+1),behavior:'instant'});return 'more ads='+ads;}" +
+                "if(!target){var y0=sc.scrollTop;sc.scrollBy({top:d*h*(ads+1),behavior:'instant'});" +
+                "return (Math.abs(sc.scrollTop-y0)<2?'end':'more')+' ads='+ads;}" +
                 "sc.scrollBy({top:target.getBoundingClientRect().top-top0,behavior:'instant'});" +
                 "return 'card '+k+'/'+cards.length+(ads?' 跳過廣告='+ads:'');})(" + dir + ")"
         ) { raw ->
-            AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw)
-            // The clip can start before X's page is ready: swipe as soon as it is.
-            if (raw?.contains("novideo") == true && tries < 12) host.postDelayed({
-                if (webViews[tab.id] === web && tab.url == fromUrl && tab.id == activeId)
-                    stepXFeed(tab, dir, tries + 1)
+            // The clip can start before X's page is ready (slow after coming back from an
+            // author's page), or its next card is not there yet: go on as soon as it is.
+            // One swipe waits at a time, or every swipe made meanwhile would skip a clip.
+            val waits = raw?.contains("novideo") == true || (dir > 0 && raw?.contains("end ads") == true)
+            if (!waits || tries == 0) AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw +
+                (if (tries > 0) " 等待=" + tries else ""))
+            if (!waits || run != tab.feedRun) return@evaluateJavascript
+            if (tries >= 40) {
+                AppLog.log("原生播放", "首頁推薦一直沒載入，停止等待")
+                listDeadEnds++
+                return@evaluateJavascript
+            }
+            if (tries == 2) Toast.makeText(context, "下一部還在載入，好了會自動換", Toast.LENGTH_SHORT).show()
+            host.postDelayed({
+                if (run == tab.feedRun && webViews[tab.id] === web && tab.url == fromUrl && tab.id == activeId)
+                    stepXFeed(tab, dir, tries + 1, run)
             }, 500L)
         }
     }
