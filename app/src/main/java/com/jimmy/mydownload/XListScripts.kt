@@ -289,35 +289,59 @@ internal val X_ANCHOR_SCRIPT = """
 (() => {
   if(window.__mdAnchor)return;
   const info=__INFO__;
-  const A=window.__mdAnchor={at:{},hold:0,run:0,timer:0};
+  const A=window.__mdAnchor={at:{},hold:0,run:0,timer:0,busy:false,shown:{},page:'',left:null};
   const root=()=>document.scrollingElement||document.documentElement;
-  const path=()=>location.pathname.replace(/(.)\/$/,'$1');
-  const posts=()=>Array.from(document.querySelectorAll('article')).map(a=>({r:a.getBoundingClientRect(),a:a}));
+  const clean=p=>p.replace(/(.)\/$/,'$1');
+  const path=()=>clean(location.pathname);
+  const posts=()=>Array.from(document.querySelectorAll('article'))
+    .map(a=>({r:a.getBoundingClientRect(),i:info(a)})).filter(p=>p.i);
   const note=()=>{
     if(performance.now()<A.hold||/\/status\//.test(location.pathname))return;
-    const x=posts().filter(p=>p.r.bottom>120&&p.r.top<innerHeight).sort((p,q)=>p.r.top-q.r.top)
-      .map(p=>({i:info(p.a),t:p.r.top})).find(p=>p.i);
-    if(x)A.at[path()]={id:x.i.id,top:Math.round(x.t),y:Math.round(root().scrollTop)};
+    const all=posts(),page=A.page=path();
+    // Posts seen on this page, the latest 400.
+    const seen=A.shown[page]||(A.shown[page]=new Set());
+    all.forEach(p=>{seen.delete(p.i.id);seen.add(p.i.id);});
+    for(const i of seen){if(seen.size<=400)break;seen.delete(i);}
+    const x=all.filter(p=>p.r.bottom>120&&p.r.top<innerHeight).sort((p,q)=>p.r.top-q.r.top)[0];
+    if(x)A.at[page]={id:x.i.id,top:Math.round(x.r.top),y:Math.round(root().scrollTop)};
   };
   const later=()=>{if(!A.timer)A.timer=setTimeout(()=>{A.timer=0;note();},250);};
   addEventListener('scroll',later,{capture:true,passive:true});
   // The page left behind: noted before X takes it away. A finger also ends putting it back.
-  addEventListener('touchstart',()=>{A.run++;if(performance.now()<A.hold)A.hold=0;else note();},{capture:true,passive:true});
+  addEventListener('touchstart',()=>{A.run++;A.busy=false;if(performance.now()<A.hold)A.hold=0;else note();},{capture:true,passive:true});
+  // What tells the page being left from the wanted one: its posts, and whose they are.
+  const leaving=to=>{
+    const known=A.shown[to]||new Set(),ids=new Set(posts().map(p=>p.i.id));
+    let author='';
+    if(A.page!==to){
+      (A.shown[A.page]||[]).forEach(i=>ids.add(i));
+      const h=A.page.split('/')[1]||'';
+      if(!/^(home|i|explore|search|notifications|messages)$/.test(h)&&h.toLowerCase()!==to.split('/')[1].toLowerCase())
+        author=h.toLowerCase();
+    }
+    known.forEach(i=>ids.delete(i));
+    return all=>all.filter(p=>ids.has(p.i.id)||(author&&p.i.h.toLowerCase()===author)).length*2>all.length;
+  };
   // Going back: nothing is noted until the place is found again.
-  addEventListener('popstate',()=>{A.hold=performance.now()+4500;},{capture:true});
+  addEventListener('popstate',()=>{A.hold=performance.now()+4500;A.left=leaving(path());},{capture:true});
   A.restore=(p,fallback)=>{
-    const want=A.at[p.replace(/(.)\/$/,'$1')];
-    if(!want||path()!==p.replace(/(.)\/$/,'$1'))return 'none';
-    const mine=++A.run,from=performance.now();
-    A.hold=from+4500;
+    const to=clean(p),want=A.at[to];
+    if(!want||path()!==to)return 'none';
+    const mine=++A.run,begun=performance.now(),left=A.left||leaving(to);
+    A.left=null;A.busy=true;
+    A.hold=begun+17000;
     const steps=[0,2,-2,4,-4,6,-6,8,-8];
-    let step=0,missing=0,found=false;
+    let from=0,step=0,missing=0,found=false;
     const base=want.y||fallback;
     const tick=()=>{
       if(mine!==A.run)return;
-      const t=performance.now()-from;
-      if(path()!==p.replace(/(.)\/$/,'$1')||t>3600){A.hold=0;note();return;}
-      const all=posts(),hit=all.find(x=>{const i=info(x.a);return i&&i.id===want.id;});
+      const now=performance.now(),all=posts();
+      // X may take seconds to draw the list again: do not search in the page that was left.
+      if(!from&&all.length&&!left(all))from=now;
+      const t=from?now-from:0;
+      if(path()!==to||t>3600||(!from&&now-begun>12000)){A.hold=0;A.busy=false;note();return;}
+      if(!from){setTimeout(tick,90);return;}
+      const hit=all.find(x=>x.i.id===want.id);
       if(hit){
         found=true;missing=0;
         const d=hit.r.top-want.top;

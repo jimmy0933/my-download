@@ -434,7 +434,7 @@ fun DownloadSettingsScreen(
                 HorizontalDivider(color = Color(0xFF2F3336))
                 Text("我的收藏", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
-                Text("把 X 上已按書籤或喜歡的影片，一次加到「我的收藏」。會切到瀏覽頁開啟該清單並自動往下捲到底，找到的影片依原順序加入（已存在的略過）。影片多時需要幾分鐘，可隨時按「停止並儲存」。",
+                Text("把 X 上已按書籤或喜歡的影片，一次加到「我的收藏」。會切到瀏覽頁並在背景讀取整份清單，找到的影片依原順序加入（已存在的略過）。影片多時需要幾分鐘，可隨時按「停止並儲存」。",
                     color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = { onImportX("/i/history") }, modifier = Modifier.weight(1f)) {

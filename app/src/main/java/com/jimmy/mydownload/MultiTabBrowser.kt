@@ -105,6 +105,8 @@ private class TabViewState(record: BrowserTabRecord) {
     var feedRun = 0
     /** That swipe still waits for the page. */
     var feedWaits = false
+    /** The page whose video could not be found, and what to tell about it. */
+    var problem by mutableStateOf<Pair<String, String>?>(null)
     /** Direction of the last swipe: the clip prepared ahead is the one further that way. */
     var swipeDir = 1
     var resolvingSince = 0L
@@ -152,7 +154,7 @@ private class ListSeek(
     var height = 0
 }
 
-private fun isOnline(context: android.content.Context): Boolean = runCatching {
+internal fun isOnline(context: android.content.Context): Boolean = runCatching {
     val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
     manager.getNetworkCapabilities(manager.activeNetwork)
         ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
@@ -300,9 +302,18 @@ fun MultiTabBrowser(
                 point.page + "):'none'") { raw ->
                 if (tab.restoreSequence != token || tab.url != url) return@evaluateJavascript
                 if (raw?.contains("anchor") != true) restoreByOffset(web, tab, url, point, token)
-                else web.postDelayed({
-                    if (tab.restoreSequence == token && tab.restoreTarget == url) tab.restoreTarget = null
-                }, 3_700L)
+                else {
+                    // Until the page has found the post (X may draw its list late).
+                    fun done(tries: Int) {
+                        if (tab.restoreSequence != token || tab.restoreTarget != url) return
+                        web.evaluateJavascript("!!(window.__mdAnchor&&window.__mdAnchor.busy)") { busy ->
+                            if (tab.restoreSequence != token || tab.restoreTarget != url) return@evaluateJavascript
+                            if (busy == "true" && tries < 40) web.postDelayed({ done(tries + 1) }, 500L)
+                            else tab.restoreTarget = null
+                        }
+                    }
+                    web.postDelayed({ done(0) }, 500L)
+                }
             }
             return
         }
@@ -902,7 +913,7 @@ fun MultiTabBrowser(
             } ?: recoverList(tab) ?: return false
         seek.pendingDir = dir
         if (seekStatus == null) seekStatus = seek.status
-        Toast.makeText(context, seek.status.trimEnd('…') + "，完成後自動換片", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, seek.status.trimEnd('…') + "，完成後自動換片（點一下畫面可取消）", Toast.LENGTH_SHORT).show()
         return true
     }
 
@@ -921,13 +932,25 @@ fun MultiTabBrowser(
             return
         }
         lastListStep[0] = now
+        val run = ++tab.feedRun
         fun attempt(tries: Int) {
           parentWeb.evaluateJavascript(xListNeighborScript(cur, dir, tries == 0,
               XClipLookup.postsWithoutVideo())) { raw ->
+            if (run != tab.feedRun) {
+                // Cancelled by a tap (not by a newer swipe, which goes on in the same list).
+                if (!tab.feedWaits && tries > 0 && webViews[parent.id] === parentWeb) {
+                    parentWeb.evaluateJavascript(X_LIST_RETURN_JS, null)
+                    if (activeId != parent.id) parentWeb.onPause()
+                }
+                return@evaluateJavascript
+            }
             val text = raw.orEmpty().trim('"').replace("\\\"", "\"")
+            val woken = tries > 0 || tab.feedWaits
+            tab.feedWaits = false
             AppLog.log("返回", "清單" + (if (dir > 0) "下" else "上") + "一則 目前=" + cur + " 結果=" + AppLog.maskNames(text).take(60))
             val json = runCatching { JSONObject(text) }.getOrNull()
             if (json == null && text == "more" && tries < 25) {
+                tab.feedWaits = true
                 // The paused, detached list tab cannot load more posts. Attach it (behind the
                 // viewer, out of sight), let X fetch the next page, and try again.
                 if (parentWeb.parent == null) {
@@ -938,12 +961,15 @@ fun MultiTabBrowser(
                 parentWeb.evaluateJavascript(
                     "document.querySelectorAll('video').forEach(function(v){v.muted=true;try{v.pause()}catch(e){}})", null)
                 if (tries == 0) Toast.makeText(context,
-                    if (ofAuthor) "尋找這位作者的其他影片…" else "尋找清單中的其他影片…", Toast.LENGTH_SHORT).show()
+                    (if (ofAuthor) "尋找這位作者的其他影片…" else "尋找清單中的其他影片…") + "（點一下畫面可取消）", Toast.LENGTH_SHORT).show()
                 lastListStep[0] = android.os.SystemClock.elapsedRealtime()
                 host.postDelayed({
                     if (webViews[tab.id] === viewerWeb && tabs.any { it.id == tab.id }) attempt(tries + 1)
                     // Closed while searching: the list goes back to where it was.
-                    else if (webViews[parent.id] === parentWeb) parentWeb.evaluateJavascript(X_LIST_RETURN_JS, null)
+                    else {
+                        tab.feedWaits = false
+                        if (webViews[parent.id] === parentWeb) parentWeb.evaluateJavascript(X_LIST_RETURN_JS, null)
+                    }
                 }, 900L)
                 return@evaluateJavascript
             }
@@ -967,7 +993,7 @@ fun MultiTabBrowser(
             }
             // The list was woken up to load more: back to sleep (it kept running behind
             // the player), unless it is the page on screen by now.
-            if (tries > 0 && activeId != parent.id) parentWeb.onPause()
+            if (woken && activeId != parent.id) parentWeb.onPause()
             val id = json.optString("id")
             val handle = json.optString("h")
             if (id.isBlank() || webViews[tab.id] !== viewerWeb) return@evaluateJavascript
@@ -1109,6 +1135,15 @@ fun MultiTabBrowser(
 
     /** The user goes on with the clip on screen: forget a swipe that still waits for the page. */
     fun stayOnClip(tab: TabViewState) {
+        // A swipe noted while the clip's place in the list is still being searched.
+        val seek = listSeek[0]?.takeIf { it.viewerId == tab.id && it.pendingDir != 0 }
+        if (seek != null) {
+            seek.pendingDir = 0
+            seekStatus = null
+            AppLog.log("書籤", "取消換片，繼續找位置")
+            Toast.makeText(context, "已取消換片", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!tab.feedWaits) return
         tab.feedWaits = false
         tab.feedRun++
@@ -1239,7 +1274,17 @@ fun MultiTabBrowser(
         run: Int = ++tab.pollRun
     ) {
         // [waited]: tries before the page moved on (a list may have to load more posts first).
-        if (attempt > 90 || waited > 130) return
+        if (attempt == 0) tab.problem = null
+        if (waited > 130) return
+        if (attempt > 90) {
+            val url = tab.url
+            if (run == tab.pollRun && url.contains("/mediaviewer", true) && nativeStreams[tab.id]?.pageUrl != url) {
+                AppLog.log("原生播放", "找不到影片來源，停止等待")
+                tab.problem = url to if (isOnline(context)) "載不到這部影片\n點一下重試，或上下滑換片"
+                    else "沒有網路，連線後點一下重試"
+            }
+            return
+        }
         host.postDelayed({
             val web = webViews[tab.id] ?: return@postDelayed
             // A newer swipe has its own search; two of them would skip cards twice.
@@ -1260,11 +1305,13 @@ fun MultiTabBrowser(
                 // A clip that only loads slowly is not such a card: give it 15 seconds. Without a
                 // network nothing can be told apart, so nothing is passed over.
                 if (attempt >= limit && dir != 0 && skips < 3 && !isOnline(context)) {
+                    tab.problem = tab.url to "沒有網路，恢復後會自動載入"
                     host.postDelayed({
                         if (run == tab.pollRun) pollNativeStream(tab, fromUrl, limit, dir, skips, waited, run)
                     }, 1_000L)
                     return@postDelayed
                 }
+                if (attempt >= limit && tab.problem != null) tab.problem = null
                 if (attempt == limit && dir != 0 && skips < 3) {
                     web.evaluateJavascript(X_VIEWER_KIND_SCRIPT) { raw ->
                         if (run != tab.pollRun) return@evaluateJavascript
@@ -1290,6 +1337,16 @@ fun MultiTabBrowser(
             }
             pollNativeStream(tab, fromUrl, attempt + 1, dir, skips, waited, run)
         }, if (attempt == 0) 220L else 200L)
+    }
+
+    /** Tapped on "載不到這部影片": load its page again and look once more. */
+    fun retryClip(tab: TabViewState) {
+        val web = webViews[tab.id] ?: return
+        AppLog.log("原生播放", "重試載入影片")
+        tab.problem = null
+        tab.webMode = false
+        web.reload()
+        pollNativeStream(tab, fromUrl = "")
     }
 
     /**
@@ -2773,8 +2830,14 @@ fun MultiTabBrowser(
                         Text("已用外部播放器開啟，按返回回到清單", color = Color.White)
                     }
                 } else if (nativeEntry == null) {
-                    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Color.White.copy(alpha = .8f))
+                    val problem = nativeTab.problem?.takeIf { it.first == nativeTab.url }?.second
+                    Box(Modifier.fillMaxSize().background(Color.Black)
+                        .clickable(enabled = problem != null) { retryClip(nativeTab) },
+                        contentAlignment = Alignment.Center) {
+                        // No clip underneath yet to swipe on.
+                        if (problem != null) Text(problem.removeSuffix("，或上下滑換片"), color = Color.White,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        else CircularProgressIndicator(color = Color.White.copy(alpha = .8f))
                     }
                 } else {
                     // While switching, the previous clip stays on screen (paused) until the next
@@ -2815,6 +2878,8 @@ fun MultiTabBrowser(
                             }
                         },
                         onStay = { stayOnClip(nativeTab) },
+                        problem = nativeTab.problem?.takeIf { it.first == nativeTab.url }?.second.orEmpty(),
+                        onRetry = { retryClip(nativeTab) },
                         pageBehind = true,
                         deadEnds = listDeadEnds,
                         onPosition = { clip, at, save ->

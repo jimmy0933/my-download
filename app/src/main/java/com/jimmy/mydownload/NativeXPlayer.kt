@@ -229,6 +229,8 @@ internal object NativePlayerMath {
     }
 }
 
+private const val SLOW_NETWORK = "網路較慢，載入中…"
+
 /**
  * Plays the viewer tab's X clip with the My Player viewer (Media3) on top of the X page,
  * which stays loaded underneath (muted / paused) for likes, bookmarks and the list order.
@@ -269,7 +271,10 @@ fun NativeXPlayer(
     /** Where the clip stands (0: nothing to resume); true = write it down now. */
     onPosition: (NativeXStream, Long, Boolean) -> Unit = { _, _, _ -> },
     /** A tap or a scrub on the clip: the user wants this one, not the one still loading. */
-    onStay: () -> Unit = {}
+    onStay: () -> Unit = {},
+    /** While [loading]: why nothing comes; shown instead of the spinner, a tap calls [onRetry]. */
+    problem: String = "",
+    onRetry: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -279,6 +284,8 @@ fun NativeXPlayer(
     val scope = rememberCoroutineScope()
     val swipe by rememberUpdatedState(onSwipe)
     val stay by rememberUpdatedState(onStay)
+    val retryClip by rememberUpdatedState(onRetry)
+    val stuck by rememberUpdatedState(if (loading) problem else "")
     val haptic = LocalHapticFeedback.current
     val currentStream by rememberUpdatedState(stream)
     val isLoading by rememberUpdatedState(loading)
@@ -322,6 +329,26 @@ fun NativeXPlayer(
         val listener = object : Player.Listener {
             private var retries = 0
             private var lastErrorAt = 0L
+            private var waiting: Job? = null
+
+            /** A longer drop (tunnel, lift): go on by itself once there is a network again. */
+            private fun waitForNetwork() {
+                waiting?.cancel()
+                val clip = currentStream
+                waiting = scope.launch {
+                    while (isActive) {
+                        delay(if (isOnline(context)) 4_000L else 1_000L)
+                        lifecycleOwner.lifecycle.untilStarted()
+                        if (player.playerError == null || currentStream !== clip || isLoading) return@launch
+                        if (!isOnline(context)) continue
+                        AppLog.log("原生播放", "網路恢復，接著播")
+                        errorText = SLOW_NETWORK
+                        // Failing again starts this anew.
+                        player.prepare()
+                        return@launch
+                    }
+                }
+            }
             override fun onPlayerError(error: PlaybackException) {
                 AppLog.log("原生播放", "錯誤 " + error.errorCodeName + " " + (error.message ?: ""))
                 val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
@@ -339,7 +366,8 @@ fun NativeXPlayer(
                     }
                     return
                 }
-                errorText = if (network) "網路不穩，點畫面中間重試" else "這支影片無法播放，上下滑換下一支"
+                if (network) waitForNetwork()
+                errorText = if (network) "網路中斷，恢復後會自動接著播" else "這支影片無法播放，上下滑換下一支"
                 failed()
             }
             // X's page, still loading underneath, may start its own copy of the clip with
@@ -359,6 +387,9 @@ fun NativeXPlayer(
                 }
             }
             // A picture arrived (e.g. slow network, or the fallback worked): no error to show.
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && errorText == SLOW_NETWORK) errorText = ""
+            }
             override fun onRenderedFirstFrame() { frames++; errorText = "" }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0) {
@@ -515,6 +546,16 @@ fun NativeXPlayer(
             if (untilOnScreen()) delay(2_000L)
             if (frames != before) return@LaunchedEffect
         }
+        // Only slow, not broken: say so and wait for the picture.
+        val soFar = frames
+        while (player.playbackState == Player.STATE_BUFFERING) {
+            if (frames != soFar) return@LaunchedEffect
+            errorText = SLOW_NETWORK
+            delay(300L)
+        }
+        // A clip that just became ready draws its first picture a moment later.
+        delay(2_500L)
+        if (frames != soFar || player.playerError != null) return@LaunchedEffect
         AppLog.log("原生播放", "仍沒有畫面（狀態=" + player.playbackState + "）")
         errorText = "這支影片沒有畫面，上下滑換下一支"
         failed()
@@ -666,6 +707,8 @@ fun NativeXPlayer(
                         delay(2_500L)
                         if (currentStream === before && !isLoading) returnToClip()
                     }
+                } else if (isTap && stuck.isNotEmpty()) {
+                    retryClip()
                 } else if (isTap) {
                     val side = NativePlayerMath.doubleTapSeekSide(down.position.x, size.width.toFloat())
                     // Play / pause only for a tap in the screen's centre box (middle half across,
@@ -739,7 +782,14 @@ fun NativeXPlayer(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             )
         }
-        if (loading) {
+        if (loading && problem.isNotEmpty()) {
+            Text(
+                problem, color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color(0x99000000), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            )
+        } else if (loading) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = .8f),
                 modifier = Modifier.align(Alignment.Center).size(42.dp)
