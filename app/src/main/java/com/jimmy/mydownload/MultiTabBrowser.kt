@@ -613,14 +613,24 @@ fun MultiTabBrowser(
         return true
     }
 
-    /** The post page that should lead back to the player: nothing after 20 s -> say so. */
-    fun watchPostPage(tab: TabViewState, web: WebView) {
+    // Set where the search for a clip is defined (further down).
+    var lookForClip: (TabViewState) -> Unit = {}
+
+    /** The post page should lead back to the player: look for the clip there; nothing after 20 s -> say so. */
+    fun watchPostPage(tab: TabViewState, web: WebView, seconds: Int = 0) {
         host.postDelayed({
-            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id } || nativeStreams[tab.id] != null ||
-                tab.url.contains("/mediaviewer", true)) return@postDelayed
-            AppLog.log("原生播放", "貼文頁也沒有影片，停止等待")
-            tab.problem = tab.url to if (isOnline(context)) CLIP_NOT_FOUND else CLIP_NO_NETWORK
-        }, 20_000L)
+            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id } ||
+                nativeStreams[tab.id] != null) return@postDelayed
+            if (tab.url.contains("/mediaviewer", true)) {
+                // The first seconds the address may still be the failed page's.
+                if (seconds >= 2) lookForClip(tab)
+                else watchPostPage(tab, web, seconds + 1)
+            } else if (seconds < 20) watchPostPage(tab, web, seconds + 1)
+            else {
+                AppLog.log("原生播放", "貼文頁也沒有影片，停止等待")
+                tab.problem = tab.url to if (isOnline(context)) CLIP_NOT_FOUND else CLIP_NO_NETWORK
+            }
+        }, 1_000L)
     }
 
     /**
@@ -1351,6 +1361,8 @@ fun MultiTabBrowser(
             pollNativeStream(tab, fromUrl, attempt + 1, dir, skips, waited, run)
         }, if (attempt == 0) 220L else 200L)
     }
+
+    lookForClip = { pollNativeStream(it, fromUrl = "") }
 
     /** Tapped on "載不到這部影片": load its page again and look once more. */
     fun retryClip(tab: TabViewState) {
