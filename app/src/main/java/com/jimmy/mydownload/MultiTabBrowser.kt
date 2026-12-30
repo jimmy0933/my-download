@@ -154,6 +154,9 @@ private class ListSeek(
     var height = 0
 }
 
+private const val CLIP_NOT_FOUND = "載不到這部影片\n點一下重試，或上下滑換片"
+private const val CLIP_NO_NETWORK = "沒有網路，連線後點一下重試"
+
 internal fun isOnline(context: android.content.Context): Boolean = runCatching {
     val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
     manager.getNetworkCapabilities(manager.activeNetwork)
@@ -610,6 +613,16 @@ fun MultiTabBrowser(
         return true
     }
 
+    /** The post page that should lead back to the player: nothing after 20 s -> say so. */
+    fun watchPostPage(tab: TabViewState, web: WebView) {
+        host.postDelayed({
+            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id } || nativeStreams[tab.id] != null ||
+                tab.url.contains("/mediaviewer", true)) return@postDelayed
+            AppLog.log("原生播放", "貼文頁也沒有影片，停止等待")
+            tab.problem = tab.url to if (isOnline(context)) CLIP_NOT_FOUND else CLIP_NO_NETWORK
+        }, 20_000L)
+    }
+
     /**
      * X sometimes leaves its player route frozen on a cold load: no <video>, or a video that
      * never gets data / controls (the viewer then shows a still frame, no progress bar).
@@ -663,6 +676,7 @@ fun MultiTabBrowser(
                     AppLog.log("返回", "播放頁沒有正常載入（" + state + "），改走貼文頁 " + postId)
                     tab.autoEnterStarted = false
                     web.loadUrl("https://x.com/i/status/" + postId)
+                    watchPostPage(tab, web)
                 }
             }
         }, delayMs)
@@ -1280,8 +1294,7 @@ fun MultiTabBrowser(
             val url = tab.url
             if (run == tab.pollRun && url.contains("/mediaviewer", true) && nativeStreams[tab.id]?.pageUrl != url) {
                 AppLog.log("原生播放", "找不到影片來源，停止等待")
-                tab.problem = url to if (isOnline(context)) "載不到這部影片\n點一下重試，或上下滑換片"
-                    else "沒有網路，連線後點一下重試"
+                tab.problem = url to if (isOnline(context)) CLIP_NOT_FOUND else CLIP_NO_NETWORK
             }
             return
         }
@@ -1346,7 +1359,11 @@ fun MultiTabBrowser(
         tab.problem = null
         tab.webMode = false
         web.reload()
-        pollNativeStream(tab, fromUrl = "")
+        if (tab.url.contains("/mediaviewer", true)) pollNativeStream(tab, fromUrl = "")
+        else {
+            tab.autoEnterStarted = false
+            watchPostPage(tab, web)
+        }
     }
 
     /**
