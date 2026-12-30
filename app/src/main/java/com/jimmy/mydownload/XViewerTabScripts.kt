@@ -127,6 +127,7 @@ internal val X_VIEW_IN_TAB_SCRIPT = """
       ' 手指='+(e.touches?e.touches.length:'-'));}catch(_){}};
   let lastErr='',lastErrAt=0;
   window.addEventListener('error',ev=>{
+    if(!ev.message)return; // a picture that did not load
     const n=performance.now();if(ev.message===lastErr&&n-lastErrAt<60000)return;
     lastErr=ev.message;lastErrAt=n;
     try{console.log('[MDVIT] 腳本錯誤 '+ev.message+' @'+(ev.lineno||''));}catch(_){}
