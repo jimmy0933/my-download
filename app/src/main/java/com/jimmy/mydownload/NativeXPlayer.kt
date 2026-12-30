@@ -232,6 +232,7 @@ internal object NativePlayerMath {
 }
 
 private const val SLOW_NETWORK = "網路較慢，載入中…"
+private const val NO_NETWORK = "網路中斷，恢復後會自動接著播"
 
 /**
  * Plays the viewer tab's X clip with the My Player viewer (Media3) on top of the X page,
@@ -363,7 +364,7 @@ fun NativeXPlayer(
                     return
                 }
                 if (network) waitForNetwork()
-                errorText = if (network) "網路中斷，恢復後會自動接著播" else "這支影片無法播放，上下滑換下一支"
+                errorText = if (network) NO_NETWORK else "這支影片無法播放，上下滑換下一支"
                 failed()
             }
             // X's page, still loading underneath, may start its own copy of the clip with
@@ -544,14 +545,18 @@ fun NativeXPlayer(
         }
         // Only slow, not broken: say so and wait for the picture.
         val soFar = frames
-        while (player.playbackState == Player.STATE_BUFFERING) {
+        // Ready for some seconds and still no picture: that is a broken one.
+        var ready = 0
+        while (ready < 9) {
             if (frames != soFar) return@LaunchedEffect
-            errorText = SLOW_NETWORK
+            // Between two tries there is an error for a moment; one that stays has its own text.
+            if (player.playerError != null && errorText == NO_NETWORK) ready = 0
+            else if (player.playerError != null && errorText.isNotEmpty() && errorText != SLOW_NETWORK)
+                return@LaunchedEffect
+            else if (player.playbackState == Player.STATE_READY) ready++
+            else { ready = 0; errorText = SLOW_NETWORK }
             delay(300L)
         }
-        // A clip that just became ready draws its first picture a moment later.
-        delay(2_500L)
-        if (frames != soFar || player.playerError != null) return@LaunchedEffect
         AppLog.log("原生播放", "仍沒有畫面（狀態=" + player.playbackState + "）")
         errorText = "這支影片沒有畫面，上下滑換下一支"
         failed()
