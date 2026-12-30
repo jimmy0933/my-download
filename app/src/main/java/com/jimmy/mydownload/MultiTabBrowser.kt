@@ -1362,7 +1362,17 @@ fun MultiTabBrowser(
         }, if (attempt == 0) 220L else 200L)
     }
 
-    lookForClip = { pollNativeStream(it, fromUrl = "") }
+    lookForClip = { tab ->
+        pollNativeStream(tab, fromUrl = "")
+        // The clip's address is known only once X's page loads it: a page that was loaded
+        // again may wait for a tap.
+        for (delayMs in longArrayOf(1_000L, 4_000L, 8_000L, 12_000L)) host.postDelayed({
+            if (tab.url.contains("/mediaviewer", true) && nativeStreams[tab.id] == null && !tab.webMode)
+                webViews[tab.id]?.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video');" +
+                        "if(v&&v.paused&&v.currentTime===0){v.muted=true;v.play().catch(function(){})}})()", null)
+        }, delayMs)
+    }
 
     /** Tapped on "載不到這部影片": load its page again and look once more. */
     fun retryClip(tab: TabViewState) {
@@ -1371,7 +1381,7 @@ fun MultiTabBrowser(
         tab.problem = null
         tab.webMode = false
         web.reload()
-        if (tab.url.contains("/mediaviewer", true)) pollNativeStream(tab, fromUrl = "")
+        if (tab.url.contains("/mediaviewer", true)) lookForClip(tab)
         else {
             tab.autoEnterStarted = false
             watchPostPage(tab, web)
