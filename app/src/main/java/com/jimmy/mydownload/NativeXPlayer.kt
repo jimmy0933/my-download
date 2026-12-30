@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
@@ -302,15 +304,8 @@ fun NativeXPlayer(
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context).setLoadControl(loadControl)
-            // Other apps' sound stops while a clip plays, a call pauses the clip, and so does
-            // unplugging the headphones.
-            .setAudioAttributes(
-                androidx.media3.common.AudioAttributes.Builder()
-                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(),
-                true)
-            .setHandleAudioBecomingNoisy(true)
             .build().apply {
+            applySound(DownloadSettings.playerMuted(context))
             repeatMode = Player.REPEAT_MODE_ONE
             playWhenReady = true
         }
@@ -320,6 +315,7 @@ fun NativeXPlayer(
     var errorText by remember { mutableStateOf("") }
     // Counts rendered first frames; the black-screen watchdog compares against it.
     var frames by remember { mutableIntStateOf(0) }
+    var muted by remember { mutableStateOf(DownloadSettings.playerMuted(context)) }
     val clipStartedAt = remember { longArrayOf(0L) }
     val soundTakenBack = remember { intArrayOf(0) }
     val swipeBack = remember { arrayOfNulls<Job>(1) }
@@ -914,10 +910,36 @@ fun NativeXPlayer(
                             thickness = timelineThickness
                         )
                     }
+                    IconButton(onClick = {
+                        muted = !muted
+                        DownloadSettings.setPlayerMuted(context, muted)
+                        player.applySound(muted)
+                        showControls()
+                    }) {
+                        Icon(
+                            if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (muted) "開啟聲音" else "靜音",
+                            tint = if (muted) PlayerAccent else Color.White
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * With sound: other apps' sound stops while a clip plays, a call pauses the clip, and so does
+ * unplugging the headphones. Muted: other apps play on.
+ */
+private fun ExoPlayer.applySound(muted: Boolean) {
+    volume = if (muted) 0f else 1f
+    setAudioAttributes(
+        androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+        !muted)
+    setHandleAudioBecomingNoisy(!muted)
 }
 
 /** My Player's thin timeline: a line ([thickness] dp, set in 設定) with a large touch target. */

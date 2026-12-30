@@ -465,7 +465,7 @@ fun DownloadSettingsScreen(
                 HorizontalDivider(color = Color(0xFF2F3336))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)
-                Text("從清單點開的影片一律用內建播放器：點畫面中間播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；左下頭像可進作者主頁。",
+                Text("從清單點開的影片一律用內建播放器：點畫面中間播放／暫停、左右兩側雙擊 ±10 秒、左右拖曳快轉、上下滑換片、雙指放大；左下頭像可進作者主頁；進度條右邊的喇叭可靜音，會記住。",
                     color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
                 Row(
                     Modifier.fillMaxWidth(),

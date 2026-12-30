@@ -123,6 +123,13 @@ object DownloadSettings {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getBoolean(AUTO_REPAIR, false)
 
+    /** The built-in player's sound is off (kept for every clip until it is turned on again). */
+    fun playerMuted(context: Context): Boolean =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean("player_muted", false)
+
+    fun setPlayerMuted(context: Context, muted: Boolean) =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean("player_muted", muted).apply()
+
     fun setAutoRepairMp4(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(AUTO_REPAIR, enabled).apply()
