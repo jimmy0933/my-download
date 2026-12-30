@@ -267,7 +267,9 @@ fun NativeXPlayer(
     /** Counts swipes that turned out to lead nowhere: this clip comes back at once. */
     deadEnds: Int = 0,
     /** Where the clip stands (0: nothing to resume); true = write it down now. */
-    onPosition: (NativeXStream, Long, Boolean) -> Unit = { _, _, _ -> }
+    onPosition: (NativeXStream, Long, Boolean) -> Unit = { _, _, _ -> },
+    /** A tap or a scrub on the clip: the user wants this one, not the one still loading. */
+    onStay: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -276,6 +278,7 @@ fun NativeXPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val swipe by rememberUpdatedState(onSwipe)
+    val stay by rememberUpdatedState(onStay)
     val haptic = LocalHapticFeedback.current
     val currentStream by rememberUpdatedState(stream)
     val isLoading by rememberUpdatedState(loading)
@@ -639,6 +642,7 @@ fun NativeXPlayer(
                 val verticalLimit = with(density) { 85.dp.toPx() }
                 val isTap = !transformed && !wasSeek && abs(dx) < tapLimit && abs(dy) < tapLimit
                 var switched = false
+                if (isTap || wasSeek) stay()
                 if (!transformed && !wasSeek &&
                     abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1

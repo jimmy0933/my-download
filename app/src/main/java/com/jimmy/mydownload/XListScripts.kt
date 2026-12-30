@@ -279,3 +279,60 @@ internal fun xListNeighborScript(
     .replace("__CLIP__", X_CLIP_ID_JS).replace("__FIRST__", first.toString())
     .replace("__PEEK__", peek.toString())
     .replace("__SKIP__", skip.joinToString(",") { "'" + it + "'" })
+
+/**
+ * Remembers, for every page of X in this document, the post at the top of the screen and where
+ * it stood. X measures its lists anew after going back, so a scroll offset alone led to other
+ * posts. `restore(path, y)` brings that post back; a finger on the page ends it. Idempotent.
+ */
+internal val X_ANCHOR_SCRIPT = """
+(() => {
+  if(window.__mdAnchor)return;
+  const info=__INFO__;
+  const A=window.__mdAnchor={at:{},hold:0,run:0,timer:0};
+  const root=()=>document.scrollingElement||document.documentElement;
+  const path=()=>location.pathname.replace(/(.)\/$/,'$1');
+  const posts=()=>Array.from(document.querySelectorAll('article')).map(a=>({r:a.getBoundingClientRect(),a:a}));
+  const note=()=>{
+    if(performance.now()<A.hold||/\/status\//.test(location.pathname))return;
+    const x=posts().filter(p=>p.r.bottom>120&&p.r.top<innerHeight).sort((p,q)=>p.r.top-q.r.top)
+      .map(p=>({i:info(p.a),t:p.r.top})).find(p=>p.i);
+    if(x)A.at[path()]={id:x.i.id,top:Math.round(x.t),y:Math.round(root().scrollTop)};
+  };
+  const later=()=>{if(!A.timer)A.timer=setTimeout(()=>{A.timer=0;note();},250);};
+  addEventListener('scroll',later,{capture:true,passive:true});
+  // The page left behind: noted before X takes it away. A finger also ends putting it back.
+  addEventListener('touchstart',()=>{A.run++;if(performance.now()<A.hold)A.hold=0;else note();},{capture:true,passive:true});
+  // Going back: nothing is noted until the place is found again.
+  addEventListener('popstate',()=>{A.hold=performance.now()+4500;},{capture:true});
+  A.restore=(p,fallback)=>{
+    const want=A.at[p.replace(/(.)\/$/,'$1')];
+    if(!want||path()!==p.replace(/(.)\/$/,'$1'))return 'none';
+    const mine=++A.run,from=performance.now();
+    A.hold=from+4500;
+    const steps=[0,2,-2,4,-4,6,-6,8,-8];
+    let step=0,missing=0,found=false;
+    const base=want.y||fallback;
+    const tick=()=>{
+      if(mine!==A.run)return;
+      const t=performance.now()-from;
+      if(path()!==p.replace(/(.)\/$/,'$1')||t>3600){A.hold=0;note();return;}
+      const all=posts(),hit=all.find(x=>{const i=info(x.a);return i&&i.id===want.id;});
+      if(hit){
+        found=true;missing=0;
+        const d=hit.r.top-want.top;
+        if(Math.abs(d)>8)window.scrollBy(0,d);
+      }else if(all.length&&t>400&&++missing>=2&&step<=steps.length){
+        // Not where X (or the offset) says: look around, then stay at the old offset.
+        missing=0;
+        if(!found||step)window.scrollTo(0,Math.max(0,base+(steps[step]||0)*innerHeight));
+        step++;
+      }
+      setTimeout(tick,found?120:90);
+    };
+    tick();
+    return 'anchor';
+  };
+  note();
+})()
+""".trimIndent().replace("__INFO__", X_POST_INFO_JS)

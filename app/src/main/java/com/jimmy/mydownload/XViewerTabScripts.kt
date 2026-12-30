@@ -42,8 +42,10 @@ internal val X_VIEW_IN_TAB_SCRIPT = """
   const grab=href=>{const m=/^\/([^\/?#]+)\/status\/(\d+)/.exec(href||'');
     if(m){curHandle=m[1];return m[2];}
     const n=/\/status\/(\d+)/.exec(href||'');return n?n[1]:null;};
-  let lastDbg=0;
-  const dbg=m=>{const n=performance.now();if(n-lastDbg<400)return;lastDbg=n;
+  // Scrolling touches the same things over and over: say it once.
+  let lastDbg=0,lastSaid='';
+  const dbg=m=>{const n=performance.now(),k=m.replace(/\d+/g,'');
+    if(n-lastDbg<(k===lastSaid?30000:400))return;lastDbg=n;lastSaid=k;
     try{console.log('[MDVIT] '+m);}catch(_){}};
   // A picture tile (also in a post that has a video next to it): left to X's photo viewer.
   const pictureAt=(article,e)=>{
@@ -119,15 +121,17 @@ internal val X_VIEW_IN_TAB_SCRIPT = """
   };
   // Raw diagnostics: do touch events reach this script at all, and does it throw?
   const rawAt={};
-  const raw=(kind,e)=>{const n=performance.now();if(n-(rawAt[kind]||0)<700)return;rawAt[kind]=n;
+  const raw=(kind,e)=>{const n=performance.now();if(rawAt[kind]&&n-rawAt[kind]<60000)return;rawAt[kind]=n;
     try{const t=e.target;console.log('[MDVIT] 原始 '+kind+' path='+location.pathname+
       ' 目標='+(t&&t.tagName)+' 在貼文內='+(!!(t&&t.closest&&t.closest('article')))+
       ' 手指='+(e.touches?e.touches.length:'-'));}catch(_){}};
+  let lastErr='',lastErrAt=0;
   window.addEventListener('error',ev=>{
+    const n=performance.now();if(ev.message===lastErr&&n-lastErrAt<60000)return;
+    lastErr=ev.message;lastErrAt=n;
     try{console.log('[MDVIT] 腳本錯誤 '+ev.message+' @'+(ev.lineno||''));}catch(_){}
   },true);
   document.addEventListener('click',e=>raw('click',e),{capture:true});
-  document.addEventListener('pointerdown',e=>raw('pointerdown',e),{capture:true});
   document.addEventListener('touchstart',e=>{
     raw('touchstart',e);
     start=null;
@@ -196,6 +200,10 @@ internal const val X_VIEWER_KIND_SCRIPT = "(function(){var w=innerWidth,h=innerH
     "function any(q){return Array.prototype.some.call(document.querySelectorAll(q),on);}" +
     "if(any('video,[data-testid=\"videoPlayer\"],[data-testid=\"videoComponent\"]'))return 'video';" +
     "return any('img[src*=\"pbs.twimg.com/media/\"],[style*=\"pbs.twimg.com/media/\"]')?'photo':'';})()"
+
+/** JS: true while a page loads or X still builds it (its cards came 10 s after loading on a phone). */
+internal const val X_PAGE_LOADING_JS = "(function(){var t=performance.timing.loadEventEnd;" +
+    "return document.readyState!=='complete'||!t||Date.now()-t<15000;})()"
 
 /** The X viewer's scroll container: the scrollable ancestor of the most visible video. */
 internal const val X_VIEWER_SCROLLER_JS =

@@ -211,6 +211,35 @@ class HlsResumeTest {
     }
 }
 
+class ListBackupTest {
+    private fun clip(id: String, handle: String, video: String = "https://v/$id.mp4") =
+        Favorite(id, "https://x.com/$handle/status/$id", handle, "https://a/b.jpg", video, null,
+            "https://v/$id.m3u8", null, 5L, "https://a/t.jpg", 9_000L)
+
+    @Test fun everythingComesBackInOrder() {
+        val lists = ListBackup.Lists(listOf(clip("2", "me"), clip("1", "you")), listOf(clip("3", "me")))
+        assertEquals(lists, ListBackup.fromText(ListBackup.toText(lists)))
+    }
+
+    @Test fun otherFilesAreRefused() {
+        assertNull(ListBackup.fromText(""))
+        assertNull(ListBackup.fromText("[]"))
+        assertNull(ListBackup.fromText("{\"favorites\":[],\"bookmarks\":[]}"))
+    }
+
+    @Test fun onlySecureAddressesAndRealNames() {
+        val read = ListBackup.fromText(ListBackup.toText(ListBackup.Lists(
+            listOf(clip("1", "me", "file:///data/x"), clip("2", "../i/flow")), emptyList())))!!
+        assertEquals(listOf("2"), read.favorites.map { it.mediaId })
+        assertEquals("", read.favorites[0].handle)
+    }
+
+    @Test fun aBookmarkOnThePhoneStays() {
+        val added = WatchBookmarks.missing(listOf(clip("1", "Me")), listOf(clip("2", "me"), clip("3", "you"), clip("4", "")))
+        assertEquals(listOf("3"), added.map { it.mediaId })
+    }
+}
+
 class LastWatchedTest {
     private val clip = Favorite("1", "https://x.com/me/status/2", "me", "", "https://v/a.mp4",
         null, "https://v/a.m3u8", null, 5L)

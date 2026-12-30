@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -152,6 +153,29 @@ fun DownloadSettingsScreen(
                     "。請選擇已建立的子資料夾，並在系統確認允許存取。"
             }
         }
+    }
+
+    // 我的收藏 and 觀看書籤 to / from a file, off the main thread.
+    val scope = rememberCoroutineScope()
+    val app = context.applicationContext
+    var backupResult by remember { mutableStateOf("") }
+    fun backupWork(name: String, work: () -> String) {
+        scope.launch {
+            backupResult = "處理中…"
+            backupResult = withContext(Dispatchers.IO) {
+                runCatching(work).getOrElse {
+                    AppLog.log("收藏", name + "備份失敗 " + it.javaClass.simpleName)
+                    name + "失敗：" + if (it is java.io.IOException) it.message ?: "檔案無法讀寫" else "檔案無法讀寫"
+                }
+            }
+        }
+    }
+    val exporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) backupWork("匯出") { ListBackup.export(app, uri) }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) backupWork("匯入") { ListBackup.import(app, uri) }
     }
 
     Column(
@@ -420,6 +444,24 @@ fun DownloadSettingsScreen(
                         Text("匯入 X 喜歡")
                     }
                 }
+                Text("備份收藏和觀看書籤", fontWeight = FontWeight.Medium)
+                Text("存成一個檔案，換手機或重裝 App 後可以匯入回來。只存清單，不含影片檔。匯入只會補上缺少的，不會刪掉現有的。",
+                    color = Color(0xFF71767B), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            exporter.launch("myX-backup-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm",
+                                java.util.Locale.US).format(java.util.Date()) + ".json")
+                        }.onFailure { backupResult = "這支手機沒有可以存檔的 App" }
+                    }, modifier = Modifier.weight(1f)) { Text("匯出備份") }
+                    // Many file apps do not know the type of a .json file.
+                    OutlinedButton(onClick = {
+                        runCatching { importer.launch(arrayOf("*/*")) }
+                            .onFailure { backupResult = "這支手機沒有可以選檔的 App" }
+                    }, modifier = Modifier.weight(1f)) { Text("匯入備份") }
+                }
+                if (backupResult.isNotBlank()) Text(backupResult, color = Color(0xFF1D9BF0),
+                    style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider(color = Color(0xFF2F3336))
                 Text("內建播放器", style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold)

@@ -103,6 +103,8 @@ private class TabViewState(record: BrowserTabRecord) {
     var pollRun = 0
     /** Latest swipe in X's recommendations; the waiting of older ones stops. */
     var feedRun = 0
+    /** That swipe still waits for the page. */
+    var feedWaits = false
     /** Direction of the last swipe: the clip prepared ahead is the one further that way. */
     var swipeDir = 1
     var resolvingSince = 0L
@@ -262,6 +264,26 @@ fun MultiTabBrowser(
         }
     }
 
+    /** Back to a scroll offset; used where the post itself is not known (the page was loaded anew). */
+    fun restoreByOffset(web: WebView, tab: TabViewState, url: String, point: BrowserScrollPoint, token: Int) {
+        val delays = listOf(220L, 750L, 1700L)
+        delays.forEachIndexed { index, millis ->
+            web.postDelayed({
+                if (tab.restoreSequence != token || tab.url != url) return@postDelayed
+                if (web.url != url && web.url?.substringBefore('#') != url.substringBefore('#'))
+                    return@postDelayed
+                val last = index == delays.lastIndex
+                // Never fight a position that is already (nearly) right.
+                val nativeOff = kotlin.math.abs(web.scrollY - point.native) > 60
+                if (point.native > 0 && nativeOff) web.scrollTo(0, point.native)
+                if ((point.page > 0 || point.panel > 0)) {
+                    web.evaluateJavascript(BrowserScroll.restoreScript(point), null)
+                }
+                if (last && tab.restoreTarget == url) tab.restoreTarget = null
+            }, millis)
+        }
+    }
+
     fun restoreScroll(web: WebView, tab: TabViewState, url: String) {
         val point = tab.scrollByUrl[url] ?: return
         val token = ++tab.restoreSequence
@@ -271,6 +293,19 @@ fun MultiTabBrowser(
         // as if it kept loading. In that case only act once, late, and only if
         // the list really came back at the top.
         val gentle = tab.restoreGentle
+        if (!gentle && BrowserVideoDiscovery.isXPage(url)) {
+            // The post that was on screen, not a number of pixels.
+            val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrDefault("")
+            web.evaluateJavascript("window.__mdAnchor?window.__mdAnchor.restore(" + JSONObject.quote(path) + "," +
+                point.page + "):'none'") { raw ->
+                if (tab.restoreSequence != token || tab.url != url) return@evaluateJavascript
+                if (raw?.contains("anchor") != true) restoreByOffset(web, tab, url, point, token)
+                else web.postDelayed({
+                    if (tab.restoreSequence == token && tab.restoreTarget == url) tab.restoreTarget = null
+                }, 3_700L)
+            }
+            return
+        }
         tab.restoreGentle = false
         if (gentle) {
             // The list is hidden (alpha 0) by goBackPreservingScroll while X
@@ -314,23 +349,7 @@ fun MultiTabBrowser(
             web.postDelayed(step, 120L)
             return
         }
-        val delays = listOf(220L, 750L, 1700L)
-        delays.forEachIndexed { index, millis ->
-            web.postDelayed({
-                if (tab.restoreSequence != token || tab.url != url) return@postDelayed
-                if (web.url != url && web.url?.substringBefore('#') != url.substringBefore('#'))
-                    return@postDelayed
-                val last = index == delays.lastIndex
-                val skip = false
-                // Never fight a position that is already (nearly) right.
-                val nativeOff = kotlin.math.abs(web.scrollY - point.native) > 60
-                if (!skip && point.native > 0 && nativeOff) web.scrollTo(0, point.native)
-                if (!skip && (point.page > 0 || point.panel > 0)) {
-                    web.evaluateJavascript(BrowserScroll.restoreScript(point), null)
-                }
-                if (last && tab.restoreTarget == url) tab.restoreTarget = null
-            }, millis)
-        }
+        restoreByOffset(web, tab, url, point, token)
     }
 
     fun selectTab(tab: TabViewState) {
@@ -601,9 +620,7 @@ fun MultiTabBrowser(
             val playing = nativeStreams[tab.id]?.pageUrl == tab.url
             web.evaluateJavascript(
                 "(function(){var v=document.querySelector('video');if(!v){" +
-                // Loading, or loaded just now: X still builds the page (10 s seen on a phone).
-                "var t=performance.timing.loadEventEnd;" +
-                "return document.readyState!=='complete'||!t||Date.now()-t<15000?'novideo:loading':'novideo';}" +
+                "return " + X_PAGE_LOADING_JS + "?'novideo:loading':'novideo';}" +
                 "var c=!!document.querySelector('button[aria-label*=\"暫停\"],button[aria-label*=\"播放\"]," +
                 "button[aria-label*=\"Pause\" i],button[aria-label*=\"Play\" i],button[aria-label*=\"靜音\"]," +
                 "button[aria-label*=\"Mute\" i]');" +
@@ -1018,7 +1035,7 @@ fun MultiTabBrowser(
      * i.e. scrolls X's viewer underneath by one card; the URL change then makes the
      * native player pick up that clip.
      */
-    fun stepXFeed(tab: TabViewState, dir: Int, tries: Int = 0, run: Int = ++tab.feedRun) {
+    fun stepXFeed(tab: TabViewState, dir: Int, tries: Int = 0, run: Int = ++tab.feedRun, reloaded: Boolean = false) {
         val web = webViews[tab.id] ?: return
         val fromUrl = tab.url
         // X stacks one full-height card per clip. Align the NEXT/PREVIOUS card exactly with
@@ -1026,7 +1043,7 @@ fun MultiTabBrowser(
         // card and sometimes landed between two clips).
         web.evaluateJavascript(
             "(function(d){var vids=Array.prototype.slice.call(document.querySelectorAll('video'));" +
-                "if(!vids.length)return 'novideo';" +
+                "if(!vids.length)return " + X_PAGE_LOADING_JS + "?'novideo:loading':'novideo';" +
                 "var sc=" + X_VIEWER_SCROLLER_JS + ";var sr=sc.getBoundingClientRect();" +
                 "var top0=sc===document.scrollingElement||sc===document.documentElement?0:sr.top;" +
                 "var h=sc.clientHeight||innerHeight;" +
@@ -1057,18 +1074,48 @@ fun MultiTabBrowser(
             val waits = raw?.contains("novideo") == true || (dir > 0 && raw?.contains("end ads") == true)
             if (!waits || tries == 0) AppLog.log("原生播放", "首頁推薦" + (if (dir > 0) "下" else "上") + "一則 " + raw +
                 (if (tries > 0) " 等待=" + tries else ""))
-            if (!waits || run != tab.feedRun) return@evaluateJavascript
-            if (tries >= 40) {
-                AppLog.log("原生播放", "首頁推薦一直沒載入，停止等待")
-                listDeadEnds++
-                return@evaluateJavascript
+            if (run != tab.feedRun) return@evaluateJavascript
+            tab.feedWaits = waits
+            if (!waits) return@evaluateJavascript
+            var next = tries + 1
+            var fresh = reloaded
+            if (tries >= 40 && !(raw?.contains("loading") == true && tries < 100)) {
+                val empty = raw?.contains("novideo") == true
+                if (empty && !reloaded && isOnline(context)) {
+                    // Loaded long ago and still empty: it does not come any more by itself.
+                    AppLog.log("原生播放", "播放頁一直是空的，重新載入")
+                    web.reload()
+                    next = 1
+                    fresh = true
+                } else {
+                    AppLog.log("原生播放", "首頁推薦一直沒載入，停止等待")
+                    tab.feedWaits = false
+                    listDeadEnds++
+                    Toast.makeText(context, if (!isOnline(context)) "沒有網路，載不到下一部"
+                        else if (empty) "下一部載不出來，請按返回重新選影片" else "沒有更多影片了", Toast.LENGTH_LONG).show()
+                    return@evaluateJavascript
+                }
             }
-            if (tries == 2) Toast.makeText(context, "下一部還在載入，好了會自動換", Toast.LENGTH_SHORT).show()
+            if (tries == 2 && !reloaded)
+                Toast.makeText(context, "下一部還在載入，好了會自動換（點一下畫面可取消）", Toast.LENGTH_SHORT).show()
             host.postDelayed({
-                if (run == tab.feedRun && webViews[tab.id] === web && tab.url == fromUrl && tab.id == activeId)
-                    stepXFeed(tab, dir, tries + 1, run)
+                if (run != tab.feedRun) return@postDelayed
+                if (webViews[tab.id] === web && tab.url == fromUrl && tab.id == activeId)
+                    stepXFeed(tab, dir, next, run, fresh)
+                else tab.feedWaits = false
             }, 500L)
         }
+    }
+
+    /** The user goes on with the clip on screen: forget a swipe that still waits for the page. */
+    fun stayOnClip(tab: TabViewState) {
+        if (!tab.feedWaits) return
+        tab.feedWaits = false
+        tab.feedRun++
+        tab.pollRun++
+        listDeadEnds++
+        AppLog.log("原生播放", "取消等待下一部")
+        Toast.makeText(context, "已取消換片", Toast.LENGTH_SHORT).show()
     }
 
     /** A real finger-like tap on the WebView at view-pixel coordinates. */
@@ -1192,14 +1239,15 @@ fun MultiTabBrowser(
         run: Int = ++tab.pollRun
     ) {
         // [waited]: tries before the page moved on (a list may have to load more posts first).
-        if (attempt > 45 || waited > 130) return
+        if (attempt > 90 || waited > 130) return
         host.postDelayed({
             val web = webViews[tab.id] ?: return@postDelayed
             // A newer swipe has its own search; two of them would skip cards twice.
             if (run != tab.pollRun || tabs.none { it.id == tab.id }) return@postDelayed
             // Still on the old clip's page: X has not moved yet, keep waiting.
             if (tab.url == fromUrl) {
-                pollNativeStream(tab, fromUrl, 1, dir, skips, waited + 1, run)
+                // As long as the swipe waits for the page (stepXFeed ends that), so does this.
+                pollNativeStream(tab, fromUrl, 1, dir, skips, if (tab.feedWaits) waited else waited + 1, run)
                 return@postDelayed
             } else {
                 if (!tab.url.contains("/mediaviewer", true)) return@postDelayed
@@ -1209,7 +1257,26 @@ fun MultiTabBrowser(
                 val inList = followsList(tab)
                 // A list step reloads the page (slower) -> wait ~5s there, ~2.7s in the feed.
                 val limit = if (inList) 24 else 14
-                if (attempt >= limit && dir != 0 && skips < 3) {
+                // A clip that only loads slowly is not such a card: give it 15 seconds. Without a
+                // network nothing can be told apart, so nothing is passed over.
+                if (attempt >= limit && dir != 0 && skips < 3 && !isOnline(context)) {
+                    host.postDelayed({
+                        if (run == tab.pollRun) pollNativeStream(tab, fromUrl, limit, dir, skips, waited, run)
+                    }, 1_000L)
+                    return@postDelayed
+                }
+                if (attempt == limit && dir != 0 && skips < 3) {
+                    web.evaluateJavascript(X_VIEWER_KIND_SCRIPT) { raw ->
+                        if (run != tab.pollRun) return@evaluateJavascript
+                        val kind = raw?.trim('"').orEmpty()
+                        if (kind != "photo") AppLog.log("原生播放", "載入較慢，再等一下 " + kind)
+                        // Nothing drawn yet: 6 more seconds. A picture: go on right away.
+                        val from = when (kind) { "video" -> limit + 1; "photo" -> 75; else -> 45 }
+                        pollNativeStream(tab, fromUrl, from, dir, skips, waited, run)
+                    }
+                    return@postDelayed
+                }
+                if (attempt >= 75 && dir != 0 && skips < 3) {
                     AppLog.log("原生播放", "這張沒有可播影片，自動跳過 " + AppLog.maskNames(tab.url).takeLast(40))
                     val here = tab.url
                     if (inList) {
@@ -1540,6 +1607,7 @@ fun MultiTabBrowser(
                     view?.evaluateJavascript(X_MEDIA_PINCH_ZOOM_SCRIPT, null)
                     view?.evaluateJavascript(X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT, null)
                     view?.evaluateJavascript(X_VIEW_IN_TAB_SCRIPT, null)
+                    view?.evaluateJavascript(X_ANCHOR_SCRIPT, null)
                     if (browserVideoFullscreen) {
                         view?.evaluateJavascript(xVideoFullscreenScript(true), null)
                         view?.evaluateJavascript(xImmersiveFitScript(true), null)
@@ -1651,6 +1719,13 @@ fun MultiTabBrowser(
             }
         )
         web.setOnTouchListener { _, event ->
+            // The user scrolls already: do not pull the page back to its old place.
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && tab.progress == 100 &&
+                tab.restoreTarget != null && tab.restoreTarget == tab.url) {
+                tab.restoreSequence++
+                tab.restoreTarget = null
+                web.alpha = 1f
+            }
             // A finger on the list that is being searched: the user takes over.
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && tab.id == activeId)
                 listSeek[0]?.takeIf { it.tabId == tab.id }?.let { endSeek(it, "") }
@@ -2425,14 +2500,19 @@ fun MultiTabBrowser(
                         }
                     }
                     // Diagnostics only: every ~15s is plenty (it walks computed styles).
-                    if (tick % 15 == 1 && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
+                    // Not under the built-in player: nobody sees that page.
+                    val hiddenPage = nativeHere(selected) && nativeHidden[selected.id] != selected.url &&
+                        nativeStreams[selected.id]?.pageUrl == selected.url
+                    if (tick % 15 == 1 && !hiddenPage && (browserVideoFullscreen || selected.url.contains("/mediaviewer", ignoreCase = true))) {
                         browser.evaluateJavascript(X_LAYOUT_DIAG_SCRIPT) { raw ->
                             val line = "web=" + browser.width + "x" + browser.height +
                                 " 區域=" + viewportWidth + "x" + viewportHeight +
                                 " " + AppLog.excerpt(raw.take(1800))
-                            if (line != lastLayoutDiag ||
-                                System.currentTimeMillis() - lastLayoutDiagAt > 20_000) {
-                                lastLayoutDiag = line
+                            // Other counts and positions are not another layout.
+                            val shape = line.replace(Regex("-?\\d+"), "#")
+                            if (shape != lastLayoutDiag ||
+                                System.currentTimeMillis() - lastLayoutDiagAt > 600_000) {
+                                lastLayoutDiag = shape
                                 lastLayoutDiagAt = System.currentTimeMillis()
                                 AppLog.log("版面", line)
                             }
@@ -2443,6 +2523,7 @@ fun MultiTabBrowser(
                         browser.evaluateJavascript(X_MEDIA_PINCH_ZOOM_SCRIPT, null)
                         browser.evaluateJavascript(X_VIDEO_DOUBLE_TAP_SEEK_SCRIPT, null)
                         browser.evaluateJavascript(X_VIEW_IN_TAB_SCRIPT, null)
+                        browser.evaluateJavascript(X_ANCHOR_SCRIPT, null)
                     }
                     // A React video card on /home must not show download.
                     // Only a visible, open immersive viewer should do so.
@@ -2733,6 +2814,7 @@ fun MultiTabBrowser(
                                 true
                             }
                         },
+                        onStay = { stayOnClip(nativeTab) },
                         pageBehind = true,
                         deadEnds = listDeadEnds,
                         onPosition = { clip, at, save ->

@@ -107,6 +107,20 @@ object WatchBookmarks : ClipStore("watch_bookmarks.json") {
         save(context, list.map { if (it.video == video) it.copy(position = position) else it })
     }
 
+    /** From a backup: an author marked on this phone keeps that place. Returns how many were added. */
+    @Synchronized
+    fun addMissing(context: Context, clips: List<Favorite>): Int {
+        val before = all(context)
+        val fresh = missing(before, clips)
+        if (fresh.isNotEmpty()) save(context, before + fresh)
+        return fresh.size
+    }
+
+    internal fun missing(have: List<Favorite>, clips: List<Favorite>): List<Favorite> {
+        val authors = have.mapTo(HashSet()) { it.handle.lowercase() }
+        return clips.filter { it.handle.isNotBlank() && authors.add(it.handle.lowercase()) }
+    }
+
     internal fun withoutAuthor(list: List<Favorite>, handle: String): List<Favorite> =
         list.filter { !it.handle.equals(handle, ignoreCase = true) }
 }
