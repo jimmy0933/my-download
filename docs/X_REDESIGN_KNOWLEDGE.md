@@ -582,3 +582,8 @@
 - 點一下取消換片：清單往下找（`stepListVideo`，與首頁共用 `feedRun`／`feedWaits`）和找書籤位置時記著的換片（`pendingDir`）也適用。
 - `TabViewState.problem`：找不到影片來源時停止轉圈並說明，點一下 `retryClip` 重新載入。
 - 播放器：還在緩衝時顯示「網路較慢，載入中」而不是「沒有畫面」；斷網重試 4 次後改等網路恢復自動接著播（`waitForNetwork`，只在畫面上時）。
+- 靜音：`DownloadSettings.playerMuted`，靜音時不取用音訊焦點（其他 App 的聲音照放）。
+- `onStay` 回傳 true＝這一下是取消換片，不再當成暫停。沒有網路時 `retryClip` 不重新載入（會把載好的頁面換成錯誤頁）。
+- `watchPostPage`：慢網路時網址可能很久才換成貼文頁，所以一直看到真的在貼文頁待滿 20 秒才說載不到（整體上限 90 秒）。
+- `resolveNativeStream`：頁面忙碌時多個查詢會同時回來，只認第一個（否則外部播放器會連開）。
+- `networkRetryMs`：顯示有網路卻連不出去時 4、8、16、30 秒…再試；真的斷網則一恢復就接著播。

@@ -217,6 +217,9 @@ internal object NativePlayerMath {
     fun centerTap(x: Float, y: Float, width: Float, height: Float): Boolean =
         width > 0 && height > 0 && x in (width * .25f)..(width * .75f) &&
             y in (height * .28f)..(height * .64f)
+    /** Wait before trying a stream again: 4, 8, 16, then every 30 seconds. */
+    fun networkRetryMs(tries: Int): Long = (4_000L shl tries.coerceIn(0, 3)).coerceAtMost(30_000L)
+
     /** -1 = rewind (left 30%), +1 = forward (right 30%), 0 = centre. */
     fun doubleTapSeekSide(x: Float, width: Float): Int = when {
         !x.isFinite() || !width.isFinite() || width <= 0f || x < 0f || x > width -> 0
@@ -273,8 +276,8 @@ fun NativeXPlayer(
     deadEnds: Int = 0,
     /** Where the clip stands (0: nothing to resume); true = write it down now. */
     onPosition: (NativeXStream, Long, Boolean) -> Unit = { _, _, _ -> },
-    /** A tap or a scrub on the clip: the user wants this one, not the one still loading. */
-    onStay: () -> Unit = {},
+    /** A tap or a scrub on the clip: the user wants this one, not the one still loading. True: that ended a swipe. */
+    onStay: () -> Boolean = { false },
     /** While [loading]: why nothing comes; shown instead of the spinner, a tap calls [onRetry]. */
     problem: String = "",
     onRetry: () -> Unit = {}
@@ -327,19 +330,27 @@ fun NativeXPlayer(
             private var retries = 0
             private var lastErrorAt = 0L
             private var waiting: Job? = null
+            private var waits = 0
+            private var waitedFor: NativeXStream? = null
 
             /** A longer drop (tunnel, lift): go on by itself once there is a network again. */
             private fun waitForNetwork() {
                 waiting?.cancel()
                 val clip = currentStream
+                if (waitedFor != clip) { waitedFor = clip; waits = 0 }
+                // "Online" without a way out (a Wi-Fi with a login page): ask less and less often.
+                val pause = NativePlayerMath.networkRetryMs(waits++)
                 waiting = scope.launch {
+                    var waited = 0L
                     while (isActive) {
-                        delay(if (isOnline(context)) 4_000L else 1_000L)
+                        delay(1_000L)
+                        waited += 1_000L
                         lifecycleOwner.lifecycle.untilStarted()
-                        if (player.playerError == null || currentStream !== clip || isLoading) return@launch
-                        if (!isOnline(context)) continue
-                        AppLog.log("原生播放", "網路恢復，接著播")
-                        errorText = SLOW_NETWORK
+                        if (player.playerError == null || currentStream != clip || isLoading) return@launch
+                        // The network was really gone: go on as soon as it is back.
+                        if (!isOnline(context)) { waited = pause; waits = 0; continue }
+                        if (waited < pause) continue
+                        AppLog.log("原生播放", "網路中斷後再試一次")
                         // Failing again starts this anew.
                         player.prepare()
                         return@launch
@@ -351,7 +362,7 @@ fun NativeXPlayer(
                 val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastErrorAt > 60_000L) retries = 0
+                if (now - lastErrorAt > 60_000L) { retries = 0; waits = 0 }
                 lastErrorAt = now
                 // A short network drop (Wi-Fi <-> mobile): pick up where it stopped.
                 if (network && retries < 4) {
@@ -385,7 +396,8 @@ fun NativeXPlayer(
             }
             // A picture arrived (e.g. slow network, or the fallback worked): no error to show.
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && errorText == SLOW_NETWORK) errorText = ""
+                if (playbackState == Player.STATE_READY &&
+                    (errorText == SLOW_NETWORK || errorText == NO_NETWORK)) errorText = ""
             }
             override fun onRenderedFirstFrame() { frames++; errorText = "" }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -550,7 +562,7 @@ fun NativeXPlayer(
         while (ready < 9) {
             if (frames != soFar) return@LaunchedEffect
             // Between two tries there is an error for a moment; one that stays has its own text.
-            if (player.playerError != null && errorText == NO_NETWORK) ready = 0
+            if (errorText == NO_NETWORK) ready = 0
             else if (player.playerError != null && errorText.isNotEmpty() && errorText != SLOW_NETWORK)
                 return@LaunchedEffect
             else if (player.playbackState == Player.STATE_READY) ready++
@@ -684,7 +696,7 @@ fun NativeXPlayer(
                 val verticalLimit = with(density) { 85.dp.toPx() }
                 val isTap = !transformed && !wasSeek && abs(dx) < tapLimit && abs(dy) < tapLimit
                 var switched = false
-                if (isTap || wasSeek) stay()
+                val cancelled = (isTap || wasSeek) && stay()
                 if (!transformed && !wasSeek &&
                     abs(dy) > verticalLimit && abs(dy) > abs(dx) * 1.2f) {
                     pendingTap?.cancel(); pendingTap = null; lastTapTime = -1
@@ -708,6 +720,11 @@ fun NativeXPlayer(
                         delay(2_500L)
                         if (currentStream === before && !isLoading) returnToClip()
                     }
+                } else if (isTap && cancelled) {
+                    // This tap only ended the swipe; it is not a pause as well.
+                    pendingTap?.cancel(); pendingTap = null
+                    lastTapTime = -1; lastTapSide = 0
+                    showControls()
                 } else if (isTap && stuck.isNotEmpty()) {
                     retryClip()
                 } else if (isTap) {

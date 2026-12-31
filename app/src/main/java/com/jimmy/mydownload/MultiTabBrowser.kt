@@ -105,6 +105,8 @@ private class TabViewState(record: BrowserTabRecord) {
     var feedRun = 0
     /** That swipe still waits for the page. */
     var feedWaits = false
+    /** Counts the waits for a post page to lead to its clip; an older one ends. */
+    var postWatch = 0
     /** The page whose video could not be found, and what to tell about it. */
     var problem by mutableStateOf<Pair<String, String>?>(null)
     /** Direction of the last swipe: the clip prepared ahead is the one further that way. */
@@ -616,16 +618,22 @@ fun MultiTabBrowser(
     // Set where the search for a clip is defined (further down).
     var lookForClip: (TabViewState) -> Unit = {}
 
-    /** The post page should lead back to the player: look for the clip there; nothing after 20 s -> say so. */
-    fun watchPostPage(tab: TabViewState, web: WebView, seconds: Int = 0) {
+    /**
+     * The post page should lead back to the player: look for the clip there; nothing after 20 s
+     * on that page -> say so. A slow connection may show the failed page's address for long.
+     */
+    fun watchPostPage(
+        tab: TabViewState, web: WebView, seconds: Int = 0, onPost: Int = 0,
+        looked: Boolean = false, run: Int = ++tab.postWatch
+    ) {
         host.postDelayed({
-            if (webViews[tab.id] !== web || tabs.none { it.id == tab.id } ||
-                nativeStreams[tab.id] != null) return@postDelayed
+            if (run != tab.postWatch || webViews[tab.id] !== web || tabs.none { it.id == tab.id } ||
+                nativeStreams[tab.id] != null || tab.webMode) return@postDelayed
             if (tab.url.contains("/mediaviewer", true)) {
-                // The first seconds the address may still be the failed page's.
-                if (seconds >= 2) lookForClip(tab)
-                else watchPostPage(tab, web, seconds + 1)
-            } else if (seconds < 20) watchPostPage(tab, web, seconds + 1)
+                val look = seconds >= 2 && !looked
+                if (look) lookForClip(tab)
+                if (seconds < 90) watchPostPage(tab, web, seconds + 1, 0, looked || look, run)
+            } else if (onPost < 20) watchPostPage(tab, web, seconds + 1, onPost + 1, false, run)
             else {
                 AppLog.log("原生播放", "貼文頁也沒有影片，停止等待")
                 tab.problem = tab.url to if (isOnline(context)) CLIP_NOT_FOUND else CLIP_NO_NETWORK
@@ -1157,8 +1165,8 @@ fun MultiTabBrowser(
         }
     }
 
-    /** The user goes on with the clip on screen: forget a swipe that still waits for the page. */
-    fun stayOnClip(tab: TabViewState) {
+    /** The user goes on with the clip on screen: forget a swipe that still waits for the page. True: there was one. */
+    fun stayOnClip(tab: TabViewState): Boolean {
         // A swipe noted while the clip's place in the list is still being searched.
         val seek = listSeek[0]?.takeIf { it.viewerId == tab.id && it.pendingDir != 0 }
         if (seek != null) {
@@ -1166,15 +1174,16 @@ fun MultiTabBrowser(
             seekStatus = null
             AppLog.log("書籤", "取消換片，繼續找位置")
             Toast.makeText(context, "已取消換片", Toast.LENGTH_SHORT).show()
-            return
+            return true
         }
-        if (!tab.feedWaits) return
+        if (!tab.feedWaits) return false
         tab.feedWaits = false
         tab.feedRun++
         tab.pollRun++
         listDeadEnds++
         AppLog.log("原生播放", "取消等待下一部")
         Toast.makeText(context, "已取消換片", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     /** A real finger-like tap on the WebView at view-pixel coordinates. */
@@ -1274,6 +1283,9 @@ fun MultiTabBrowser(
                     .filter { BrowserVideoDiscovery.kind(it) != null &&
                         MediaCandidateResolver.mediaId(it) == mediaId }
                     .distinct()
+                // A busy page answers several questions at once: only the first answer counts
+                // (each one would open an external player again).
+                if (nativeStreams[tab.id]?.pageUrl == pageUrl) return@evaluateJavascript
                 val stream = pickNativeStream(urls)
                 if (stream == null) {
                     if (nativeWaitLogged.add(pageUrl)) {
@@ -1377,6 +1389,11 @@ fun MultiTabBrowser(
     /** Tapped on "載不到這部影片": load its page again and look once more. */
     fun retryClip(tab: TabViewState) {
         val web = webViews[tab.id] ?: return
+        if (!isOnline(context)) {
+            // Loading again now would only replace X's page with an error page.
+            Toast.makeText(context, "目前沒有網路", Toast.LENGTH_SHORT).show()
+            return
+        }
         AppLog.log("原生播放", "重試載入影片")
         tab.problem = null
         tab.webMode = false

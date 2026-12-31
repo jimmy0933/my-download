@@ -312,4 +312,9 @@ class ProgressFileTest {
         val names = listOf("1_a.jpg", "1_a.jpg.dark", "2_b.jpg", "2_b.jpg.dark", "3_c.jpg.tmp")
         assertEquals(listOf("2_b.jpg", "2_b.jpg.dark", "3_c.jpg.tmp"), ThumbFiles.unused(names, setOf("1_a.jpg")))
     }
+
+    @Test fun networkRetriesGetRarer() {
+        assertEquals(listOf(4_000L, 8_000L, 16_000L, 30_000L, 30_000L),
+            listOf(0, 1, 2, 3, 500).map(NativePlayerMath::networkRetryMs))
+    }
 }
