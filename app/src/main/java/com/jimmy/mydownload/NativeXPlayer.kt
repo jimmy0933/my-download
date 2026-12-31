@@ -220,6 +220,10 @@ internal object NativePlayerMath {
     /** Wait before trying a stream again: 4, 8, 16, then every 30 seconds. */
     fun networkRetryMs(tries: Int): Long = (4_000L shl tries.coerceIn(0, 3)).coerceAtMost(30_000L)
 
+    /** The trouble is over: the clip was ready since the last error, and that a minute ago. */
+    fun recovered(readyAt: Long, lastErrorAt: Long, now: Long): Boolean =
+        readyAt > lastErrorAt && now - readyAt > 60_000L
+
     /** -1 = rewind (left 30%), +1 = forward (right 30%), 0 = centre. */
     fun doubleTapSeekSide(x: Float, width: Float): Int = when {
         !x.isFinite() || !width.isFinite() || width <= 0f || x < 0f || x > width -> 0
@@ -317,6 +321,8 @@ fun NativeXPlayer(
 
     // Shown on the player itself; the app never falls back to X's web page.
     var errorText by remember { mutableStateOf("") }
+    /** The clip cannot go on for now: more of it has to come first. */
+    var needsData by remember { mutableStateOf(false) }
     // Counts rendered first frames; the black-screen watchdog compares against it.
     var frames by remember { mutableIntStateOf(0) }
     var muted by remember { mutableStateOf(DownloadSettings.playerMuted(context)) }
@@ -329,15 +335,15 @@ fun NativeXPlayer(
         val listener = object : Player.Listener {
             private var retries = 0
             private var lastErrorAt = 0L
+            private var readyAt = 0L
             private var waiting: Job? = null
             private var waits = 0
-            private var waitedFor: NativeXStream? = null
+            private var failing: NativeXStream? = null
 
             /** A longer drop (tunnel, lift): go on by itself once there is a network again. */
             private fun waitForNetwork() {
                 waiting?.cancel()
                 val clip = currentStream
-                if (waitedFor != clip) { waitedFor = clip; waits = 0 }
                 // "Online" without a way out (a Wi-Fi with a login page): ask less and less often.
                 val pause = NativePlayerMath.networkRetryMs(waits++)
                 waiting = scope.launch {
@@ -362,7 +368,10 @@ fun NativeXPlayer(
                 val network = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastErrorAt > 60_000L) { retries = 0; waits = 0 }
+                // Not by the time since the last error: one try on a dead connection takes long.
+                if (failing != currentStream || NativePlayerMath.recovered(readyAt, lastErrorAt, now)) {
+                    failing = currentStream; retries = 0; waits = 0
+                }
                 lastErrorAt = now
                 // A short network drop (Wi-Fi <-> mobile): pick up where it stopped.
                 if (network && retries < 4) {
@@ -396,6 +405,10 @@ fun NativeXPlayer(
             }
             // A picture arrived (e.g. slow network, or the fallback worked): no error to show.
             override fun onPlaybackStateChanged(playbackState: Int) {
+                needsData = player.mediaItemCount > 0 &&
+                    (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE)
+                if (playbackState == Player.STATE_READY && readyAt <= lastErrorAt)
+                    readyAt = android.os.SystemClock.elapsedRealtime()
                 if (playbackState == Player.STATE_READY &&
                     (errorText == SLOW_NETWORK || errorText == NO_NETWORK)) errorText = ""
             }
@@ -560,6 +573,7 @@ fun NativeXPlayer(
         // Ready for some seconds and still no picture: that is a broken one.
         var ready = 0
         while (ready < 9) {
+            lifecycleOwner.lifecycle.untilStarted()
             if (frames != soFar) return@LaunchedEffect
             // Between two tries there is an error for a moment; one that stays has its own text.
             if (errorText == NO_NETWORK) ready = 0
@@ -612,6 +626,13 @@ fun NativeXPlayer(
             swipeBack[0]?.cancel()
             returnToClip()
         }
+    }
+    // Stuck for a second (slow network, or trying again after a drop): show that it is loading.
+    val stalled = needsData && playing && !loading && errorText.isEmpty()
+    var showStalled by remember { mutableStateOf(false) }
+    LaunchedEffect(stalled) {
+        if (stalled) delay(1_000L)
+        showStalled = stalled
     }
     LaunchedEffect(switchHint) {
         if (switchHint != null) { delay(520); switchHint = null }
@@ -807,7 +828,7 @@ fun NativeXPlayer(
                     .background(Color(0x99000000), RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             )
-        } else if (loading) {
+        } else if (loading || (stalled && showStalled)) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = .8f),
                 modifier = Modifier.align(Alignment.Center).size(42.dp)
@@ -907,7 +928,10 @@ fun NativeXPlayer(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Play / pause in front of the timeline (as in My Player's option).
-                    IconButton(onClick = { togglePlayback() }) {
+                    IconButton(onClick = {
+                        // As on the picture: it first ends a swipe that still waits.
+                        if (stay()) showControls() else togglePlayback()
+                    }) {
                         Icon(
                             if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (playing) "暫停" else "播放",
@@ -922,6 +946,7 @@ fun NativeXPlayer(
                                 (currentMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
                             onChange = { target ->
                                 if (durationMs > 0) {
+                                    stay()
                                     currentMs = (target.coerceIn(0f, 1f) * durationMs).toLong()
                                     scrubber.move(currentMs)
                                     showControls()

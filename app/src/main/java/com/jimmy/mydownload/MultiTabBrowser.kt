@@ -157,7 +157,7 @@ private class ListSeek(
 }
 
 private const val CLIP_NOT_FOUND = "載不到這部影片\n點一下重試，或上下滑換片"
-private const val CLIP_NO_NETWORK = "沒有網路，連線後點一下重試"
+private const val CLIP_NO_NETWORK = "沒有網路，恢復後會自動載入"
 
 internal fun isOnline(context: android.content.Context): Boolean = runCatching {
     val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -2872,6 +2872,19 @@ fun MultiTabBrowser(
             // Native mode: a viewer tab never shows X's web page. Until the first stream is
             // found it is a black loading screen; after that, the built-in player.
             val nativeEntry = nativeStreams[selected.id]
+            // Opened without a network: load the clip once there is one again (a tap does it too).
+            val offline = !selected.webMode && selected.problem == selected.url to CLIP_NO_NETWORK
+            LaunchedEffect(selected.id, offline, visible) {
+                if (!offline || !visible) return@LaunchedEffect
+                val waiting = selected
+                do {
+                    delay(1_000L)
+                    lifecycleOwner.lifecycle.untilStarted()
+                } while (!isOnline(context))
+                // Just connected: the first request would often still fail.
+                delay(1_000L)
+                if (waiting.problem == waiting.url to CLIP_NO_NETWORK) retryClip(waiting)
+            }
             // An author's profile opened from the player is browsed as a web page; Back
             // returns to the clip (returnStack).
             val onProfile = selected.webMode || runCatching { java.net.URI(selected.url).path.orEmpty() }

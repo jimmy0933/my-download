@@ -317,4 +317,12 @@ class ProgressFileTest {
         assertEquals(listOf(4_000L, 8_000L, 16_000L, 30_000L, 30_000L),
             listOf(0, 1, 2, 3, 500).map(NativePlayerMath::networkRetryMs))
     }
+
+    @Test fun slowFailuresDoNotCountAsRecovered() {
+        // Failing again after 65 s, never ready in between.
+        assertFalse(NativePlayerMath.recovered(readyAt = 1_000L, lastErrorAt = 50_000L, now = 115_000L))
+        // Ready only for a moment, from what was already loaded.
+        assertFalse(NativePlayerMath.recovered(readyAt = 51_000L, lastErrorAt = 50_000L, now = 90_000L))
+        assertTrue(NativePlayerMath.recovered(readyAt = 51_000L, lastErrorAt = 50_000L, now = 200_000L))
+    }
 }
